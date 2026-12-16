@@ -23,12 +23,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: cargo fmt --manifest-path engine/Cargo.toml --check
       - run: python tools/guard.py
       - run: python tools/verify.py
       - run: python tools/notices.py
       - uses: actions/upload-artifact@v4
         with:
-          name: flight-${{ runner.os }}-${{ runner.arch }}
+          name: flight-reader-${{ runner.os }}-${{ runner.arch }}
           path: |
             outputs/Flight.exe
             outputs/flight

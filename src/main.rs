@@ -2,6 +2,7 @@
 mod ai;
 mod compat;
 mod engine;
+mod live;
 mod youtube;
 
 mod shell;
@@ -31,6 +32,7 @@ struct Tab {
     query: String,
     page: Page,
     view: Option<view::View>,
+    live: Option<live::Live>,
     reader: bool,
     busy: Pending<(String, Page)>,
     error: String,
@@ -45,6 +47,21 @@ impl Tab {
         self.page = Page::default();
         self.error.clear();
         let url = self.bar.clone();
+        if !self.reader {
+            self.busy = None;
+            if let Some(live) = self.live.as_mut().filter(|v| !v.failed) {
+                live.send(serde_json::json!({"cmd":"url","url":url}));
+                live.loading = true;
+                return;
+            }
+            self.live = live::Live::open(c, &url);
+            if self.live.is_some() {
+                return;
+            }
+        } else {
+            self.live = None
+        }
+
         self.busy = Some(task(c, move || fetch(&url)));
     }
     fn visit(&mut self, c: &Context, url: String) {
@@ -84,6 +101,9 @@ impl eframe::App for Flight {
             self.i = self.tabs.len() - 1;
         }
         let mut new = key(Key::T);
+        if c.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab)) {
+            self.i = (self.i + self.tabs.len() - 1) % self.tabs.len()
+        }
         if key(Key::W) {
             close = Some(self.i)
         }
@@ -91,7 +111,18 @@ impl eframe::App for Flight {
             self.i = (self.i + 1) % self.tabs.len()
         }
         self.focus |= key(Key::L);
-        for t in &mut self.tabs {
+        for (j, t) in self.tabs.iter_mut().enumerate() {
+            if let Some(live) = &mut t.live {
+                live.tick(
+                    c,
+                    j == self.i,
+                    &mut t.bar,
+                    &mut t.history[t.pos],
+                    &mut t.page,
+                    &mut t.error,
+                );
+            }
+
             if let Some(res) = t.busy.as_ref().and_then(|r| r.try_recv().ok()) {
                 t.busy = None;
                 match res {
@@ -124,6 +155,18 @@ impl eframe::App for Flight {
         }
         let t = &mut self.tabs[self.i];
         let mut dest = None;
+        if let Some(l) = &mut t.live {
+            if key(Key::Plus) || key(Key::Equals) {
+                l.zoom(1.1)
+            }
+            if key(Key::Minus) {
+                l.zoom(1. / 1.1)
+            }
+            if key(Key::Num0) {
+                l.zoom(0.)
+            }
+        }
+
         TopBottomPanel::top("nav")
             .exact_height(52.)
             .frame(Frame::new().fill(BAR).inner_margin(9))
@@ -131,16 +174,39 @@ impl eframe::App for Flight {
                 u.horizontal(|u| {
                     u.spacing_mut().interact_size.y = 33.;
                     u.spacing_mut().button_padding = vec2(7., 5.);
-                    if arrow(u, t.pos > 0, -1.).clicked() {
-                        t.pos -= 1;
-                        t.load(c)
+                    let go_back = c.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft));
+                    let go_forward =
+                        c.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowRight));
+                    let back = t.live.as_ref().map_or(t.pos > 0, |l| l.back);
+                    let forward = t
+                        .live
+                        .as_ref()
+                        .map_or(t.pos + 1 < t.history.len(), |l| l.forward);
+                    if arrow(u, back, -1.).clicked() || (go_back && back) {
+                        if let Some(l) = &t.live {
+                            l.action("back")
+                        } else {
+                            t.pos -= 1;
+                            t.load(c)
+                        }
                     }
-                    if arrow(u, t.pos + 1 < t.history.len(), 1.).clicked() {
-                        t.pos += 1;
-                        t.load(c)
+                    if arrow(u, forward, 1.).clicked() || (go_forward && forward) {
+                        if let Some(l) = &t.live {
+                            l.action("forward")
+                        } else {
+                            t.pos += 1;
+                            t.load(c)
+                        }
                     }
-                    if u.button("⟳").on_hover_text("Reload").clicked() || key(Key::R) {
-                        if !t.url().is_empty() {
+                    if u.button("⟳").on_hover_text("Reload").clicked()
+                        || key(Key::R)
+                        || c.input(|i| i.key_pressed(Key::F5))
+                    {
+                        if let Some(l) = &t.live
+                            && !l.failed
+                        {
+                            l.action("reload")
+                        } else if !t.url().is_empty() {
                             t.load(c)
                         }
                     }
@@ -184,7 +250,10 @@ impl eframe::App for Flight {
                         }
                     }
                     if u.selectable_label(t.reader, "Reader").clicked() {
-                        t.reader = !t.reader
+                        t.reader = !t.reader;
+                        if !t.url().is_empty() {
+                            t.load(c)
+                        }
                     }
                     if u.selectable_label(self.ai, "Flight AI").clicked() {
                         self.ai = !self.ai
@@ -216,7 +285,13 @@ impl eframe::App for Flight {
                 });
             });
         }
-        if !t.reader && !t.page.html.is_empty() {
+        if let Some(live) = &mut t.live
+            && !live.failed
+        {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(BG))
+                .show(c, |u| live.show(u));
+        } else if !t.reader && !t.page.html.is_empty() {
             if t.view.is_none() {
                 t.view = Some(view::View::new(c, t.url(), &t.page.html));
             }
@@ -303,9 +378,15 @@ fn main() -> eframe::Result {
             v.widgets.inactive.bg_stroke = Stroke::NONE;
             v.widgets.inactive.corner_radius = CornerRadius::same(10);
             cc.egui_ctx.set_visuals(v);
+            let mut first = Tab::default();
+            let initial = std::env::args().skip(1).find_map(|s| web(&s));
+            let focus = initial.is_none();
+            if let Some(u) = initial {
+                first.visit(&cc.egui_ctx, u.into())
+            }
             Ok(Box::new(Flight {
-                tabs: vec![Tab::default()],
-                focus: true,
+                tabs: vec![first],
+                focus,
 
                 ..Default::default()
             }))
@@ -353,5 +434,9 @@ fn home(u: &mut Ui, t: &mut Tab, dest: &mut Option<String>) {
         },
     );
     u.add_space(22.);
-    u.small("Developer preview   /   HTML, CSS and images   /   Public scripts off");
+    u.small(if live::executable().is_some() {
+        "Web engine enabled   /   Reader available"
+    } else {
+        "Static mode   /   Web engine not installed"
+    });
 }

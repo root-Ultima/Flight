@@ -12,34 +12,39 @@
 
 ![Flight's dark desktop window with integrated tabs](docs/new-tab.png)
 
-Flight owns its window, networking, document layout and painting. It uses Blitz, Vello CPU and egui, with an optional Boa script worker. It runs without an installed browser or an imported browser profile. The default search engine is Google.
+Flight is a standalone Rust desktop browser built around [Servo](https://servo.org/). Each live tab runs a separate web process. Flight uses SpiderMonkey for JavaScript, GStreamer for media and ANGLE for Windows graphics. It requires no installed browser, Chromium runtime or imported profile. Google is the default search engine.
 
 > [!WARNING]
-> Developer preview for trusted test pages. There is no production process sandbox. Avoid real accounts, sensitive documents and payments. Modern web apps, video playback, WebRTC, WebGL and extensions are unfinished.
+> Live tabs execute public JavaScript without an OS sandbox. Use trusted test pages and synthetic data. Avoid sensitive accounts, payments and confidential documents.
 
-## What works today
+## Current capabilities
 
-| Area | Available | Boundary |
+| Windows preview | Verified behavior | Remaining work |
 | --- | --- | --- |
-| Browsing | Tabs, history, session bookmarks, HTTP and HTTPS | No profile import or sync |
-| Rendering | HTML, CSS, images, links and text view | Partial layout and event support |
-| Forms | Review and submit same-origin GET fields in Page forms | No POST, passwords or file upload |
-| Sessions | In-memory cookies on top-level requests | No persistent login guarantee |
-| JavaScript | Optional isolated worker for loopback fixtures | Small DOM bridge, public scripts off |
-| AI | Ollama, OpenAI, OpenRouter and compatible chat endpoints | User-approved URL suggestions, no unattended desktop actions |
+| Live pages | JavaScript, links, form input, cookies and navigation | Persistent profiles, permissions and isolation |
+| YouTube | Video clock passed 10 seconds with decoded dimensions | Sustained playback, audio sync, seeking and protected content |
+| Discord | The app reached its sign-in form | Authenticated chat, WebRTC and calls |
+| Three.js | Animated cube and separate WebGL 2 pixel check | More games, GPU drivers and context recovery |
+
+See the [test criteria](docs/COMPATIBILITY.md). Extensions and browser account sync are unavailable.
 
 ## Build and run
 
-Use current stable Rust, Python 3.10+ and a native linker. Install the Visual Studio C++ Build Tools on Windows or Xcode Command Line Tools on macOS. The [CI workflow](.github/workflows/desktop.yml) lists Ubuntu packages for X11 and Wayland.
+Use current stable Rust, Python 3.10+ and a native C++ toolchain. For Windows x64 install Visual Studio C++ Build Tools, CMake, Ninja, LLVM with libclang and the GStreamer MSVC x64 runtime and development SDK (tested with 1.26.10). Put the build tools on PATH, set LIBCLANG_PATH to the libclang directory and GSTREAMER_1_0_ROOT_MSVC_X86_64 to the SDK root containing bin/pkg-config.exe.
 
 ~~~sh
 git clone https://github.com/root-Ultima/Flight.git
 cd Flight
 python tools/verify.py
+python tools/build_web.py
 python tools/notices.py
+python tools/framecheck.py
+python tools/webcheck.py
 ~~~
 
-On Windows open **Flight.exe** in the project root. On macOS or Linux run **./outputs/flight**. Keep the script worker alongside the executable when testing local scripts. The normal launch leaves it idle.
+Open **Flight.exe** in the project root on Windows. Keep the entire **web** folder beside it. A second copy lives in **outputs**. Without the web process, Flight falls back to a limited static reader.
+
+The [desktop workflow](.github/workflows/desktop.yml) checks the shell and script worker on Windows, macOS and Linux. Its artifacts contain the reader only. Live builds on Linux and macOS require native Servo build dependencies and GStreamer development packages. These builds are unverified. Launch with **./outputs/flight** after staging the engine.
 
 ## Keyboard shortcuts
 

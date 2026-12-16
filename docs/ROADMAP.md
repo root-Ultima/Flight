@@ -8,11 +8,11 @@ Run the deterministic suite on all three platforms for every change. Reproduce s
 
 Instrument input-to-present latency at native scale, long frames, CPU time, active worker count and process memory. Test cold and warm starts, 30 seconds of scrolling, 20 tabs, then closing 19. Compare five runs on the same hardware and fixtures. Investigate a median peak-memory increase above 10% or p95 frame time above 16.7 ms on the reference machine. These are targets, not measured guarantees.
 
-Move layout and paint off the UI thread using a bounded latest-frame queue. Reuse buffers, avoid uploads of unchanged pixels, cancel abandoned navigation and suspend inactive tabs. Verify links and scrolling after each change. Add decoded-image and aggregate resource limits before increasing page budgets.
+Measure the new per-tab rendering process and single outstanding frame under load. Reuse buffers, avoid uploads of unchanged pixels, cancel abandoned navigation and suspend inactive tabs. Verify links and scrolling after each change. Add decoded-image and aggregate resource limits before increasing page budgets.
 
 ## 3. Establish isolation
 
-Separate untrusted page work from the UI, broker network requests by origin and implement OS-level restrictions on filesystem, process creation, memory and networking. Validate worker termination, cancellation, redirects, cross-origin cookies, storage isolation, CSP and permission revocation. Public JavaScript stays off until reviewed.
+Separate untrusted page work from the UI, broker network requests by origin and implement OS-level restrictions on filesystem, process creation, memory and networking. Validate worker termination, cancellation, redirects, cross-origin cookies, storage isolation, CSP and permission revocation. Live JavaScript is enabled in the preview. Treat sandboxing as a prerequisite for general use.
 
 ## 4. Extend web compatibility
 

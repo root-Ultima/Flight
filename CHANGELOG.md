@@ -4,6 +4,13 @@ Versions below describe development milestones. The initial public snapshot incl
 
 ## Unreleased
 
+## 0.4.0 · 2026-12-16
+
+- Added Servo live tabs, JavaScript, interactive navigation and WebGL rendering.
+- Added Windows ANGLE staging, GStreamer playback and an experimental bounded MediaSource implementation.
+- Added three default live checks for YouTube, Discord and Three.js plus a local frame and navigation test.
+- Retained the static reader fallback. Live pages now run scripts, so review [security boundaries](SECURITY.md) before testing.
+
 ## 0.3.0 · 2026-12-16
 
 ### Added

@@ -1,0 +1,415 @@
+//! Flight web content process. The UI owns navigation and the page viewport.
+//! Only fixed browser commands and typed JSON cross the process boundary.
+use serde_json::{Value, json};
+use servo::{
+    self as web, DevicePoint, InputEvent, JSValue, Modifiers, RenderingContext, WebView,
+    WebViewDelegate,
+};
+use std::{
+    cell::Cell,
+    io::{self, BufRead, Write},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+use url::Url;
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    raw_window_handle::{HasDisplayHandle, HasWindowHandle},
+    window::Window,
+};
+
+#[derive(Debug)]
+enum Msg {
+    Wake,
+    Command(Value),
+    Exit,
+}
+#[derive(Clone)]
+struct Wake(EventLoopProxy<Msg>);
+impl web::EventLoopWaker for Wake {
+    fn clone_box(&self) -> Box<dyn web::EventLoopWaker> {
+        Box::new(self.clone())
+    }
+    fn wake(&self) {
+        let _ = self.0.send_event(Msg::Wake);
+    }
+}
+
+fn send(v: Value) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "FLIGHT {v}");
+    let _ = out.flush();
+}
+struct Signals {
+    dirty: Cell<bool>,
+    animate: Cell<bool>,
+}
+impl WebViewDelegate for Signals {
+    fn notify_new_frame_ready(&self, _: WebView) {
+        self.dirty.set(true)
+    }
+    fn notify_animating_changed(&self, _: WebView, b: bool) {
+        self.animate.set(b)
+    }
+    fn notify_history_changed(&self, _: WebView, entries: Vec<Url>, current: usize) {
+        send(json!({"back":current>0,"forward":current+1<entries.len()}))
+    }
+    fn notify_url_changed(&self, _: WebView, u: Url) {
+        send(json!({"url":u.as_str()}))
+    }
+    fn notify_page_title_changed(&self, _: WebView, t: Option<String>) {
+        send(json!({"title":t.unwrap_or_default()}))
+    }
+    fn notify_load_status_changed(&self, view: WebView, status: web::LoadStatus) {
+        if matches!(status, web::LoadStatus::Complete) {
+            view.evaluate_javascript("document.body?.innerText?.slice(0,6000)", |r| {
+                if let Ok(JSValue::String(s)) = r {
+                    send(json!({"text":s}))
+                }
+            });
+        }
+
+        send(json!({"status":format!("{status:?}")}))
+    }
+    fn show_console_message(&self, _: WebView, level: web::ConsoleLogLevel, message: String) {
+        if std::env::args().nth(2).as_deref() == Some("--probe")
+            && matches!(format!("{level:?}").as_str(), "Error" | "Warn")
+        {
+            send(json!({"console":message.chars().take(160).collect::<String>()}))
+        }
+    }
+    fn notify_crashed(&self, _: WebView, _: String, _: Option<String>) {
+        send(json!({"error":"Page engine stopped. Reload or use Reader."}))
+    }
+    fn request_navigation(&self, _: WebView, request: web::NavigationRequest) {
+        if matches!(request.url.scheme(), "http" | "https" | "about" | "blob") {
+            request.allow()
+        } else {
+            request.deny()
+        }
+    }
+}
+struct Page {
+    view: WebView,
+    engine: web::Servo,
+    surface: Rc<web::WindowRenderingContext>,
+    window: Window,
+    signals: Rc<Signals>,
+    size: PhysicalSize<u32>,
+    scale: f32,
+    active: bool,
+    waiting: bool,
+    last: Instant,
+}
+struct App {
+    page: Option<Page>,
+    wake: Wake,
+    url: Url,
+    probe: bool,
+}
+fn main() {
+    let Ok(url) = Url::parse(&std::env::args().nth(1).unwrap_or_default()) else {
+        return;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return;
+    }
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let ev = EventLoop::<Msg>::with_user_event().build().unwrap();
+    let tx = ev.create_proxy();
+    let wake = Wake(tx.clone());
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str(&line) {
+                let _ = tx.send_event(Msg::Command(v));
+            }
+        }
+        let _ = tx.send_event(Msg::Exit);
+    });
+    let mut app = App {
+        page: None,
+        wake,
+        url,
+        probe: std::env::args().nth(2).as_deref() == Some("--probe"),
+    };
+    ev.run_app(&mut app).unwrap();
+}
+impl ApplicationHandler<Msg> for App {
+    fn resumed(&mut self, ev: &ActiveEventLoop) {
+        if self.page.is_some() {
+            return;
+        }
+        let size = PhysicalSize::new(1080, 680);
+        let window = ev
+            .create_window(
+                Window::default_attributes()
+                    .with_visible(false)
+                    .with_inner_size(size),
+            )
+            .unwrap();
+        let surface = Rc::new(
+            web::WindowRenderingContext::new(
+                ev.display_handle().unwrap(),
+                window.window_handle().unwrap(),
+                size,
+            )
+            .unwrap(),
+        );
+        let _ = surface.make_current();
+        let mut prefs = web::Preferences::default();
+        prefs.dom_webgl2_enabled = true;
+        prefs.dom_web_animations_enabled = true;
+        prefs.dom_fontface_enabled = true;
+        prefs.dom_indexeddb_enabled = true;
+        prefs.dom_intersection_observer_enabled = true;
+        prefs.dom_storage_manager_api_enabled = true;
+        prefs.dom_offscreen_canvas_enabled = true;
+        prefs.dom_adoptedstylesheet_enabled = true;
+        prefs.dom_webrtc_transceiver_enabled = cfg!(feature = "media");
+
+        prefs.dom_webrtc_enabled = cfg!(feature = "media");
+        let engine = web::ServoBuilder::default()
+            .preferences(prefs)
+            .event_loop_waker(Box::new(self.wake.clone()))
+            .build();
+        let signals = Rc::new(Signals {
+            dirty: Cell::new(true),
+            animate: Cell::new(false),
+        });
+        let manager = Rc::new(web::UserContentManager::new(&engine));
+        manager.add_script(Rc::new(web::UserScript::new(
+            include_str!("cache.js").into(),
+            None,
+        )));
+        if cfg!(feature = "media") {
+            manager.add_script(Rc::new(web::UserScript::new(
+                include_str!("media.js").into(),
+                None,
+            )));
+        }
+        if self.probe {
+            manager.add_script(Rc::new(web::UserScript::new(r#"
+ window.addEventListener("error",e=>{(window.__flightErrors??=[]).push(String(e.message+" "+e.filename+":"+e.lineno+":"+e.colno+" "+e.error?.stack).slice(0,450))});
+ window.addEventListener("unhandledrejection",e=>{(window.__flightErrors??=[]).push(String(e.reason+" "+e.reason?.stack).slice(0,450))});
+ "#.into(),None)));
+        }
+        let view = web::WebViewBuilder::new(&engine, surface.clone())
+            .user_content_manager(manager)
+            .url(self.url.clone())
+            .delegate(signals.clone())
+            .build();
+        view.show();
+        view.set_focused(true);
+        self.page = Some(Page {
+            view,
+            engine,
+            surface,
+            window,
+            signals,
+            size,
+            scale: 1.,
+            active: true,
+            waiting: false,
+            last: Instant::now(),
+        });
+        send(json!({"ready":true}));
+    }
+    fn user_event(&mut self, ev: &ActiveEventLoop, msg: Msg) {
+        if matches!(msg, Msg::Exit) {
+            ev.exit();
+            return;
+        }
+        let Some(p) = &mut self.page else { return };
+        if let Msg::Command(v) = msg {
+            p.command(v, self.probe)
+        }
+        p.engine.spin_event_loop();
+    }
+    fn window_event(&mut self, _: &ActiveEventLoop, _: winit::window::WindowId, _: WindowEvent) {}
+    fn about_to_wait(&mut self, ev: &ActiveEventLoop) {
+        let Some(p) = &mut self.page else { return };
+        let due = p.last + Duration::from_millis(16);
+        if p.active && !p.waiting && (p.signals.dirty.get() || p.signals.animate.get()) {
+            if Instant::now() < due {
+                ev.set_control_flow(ControlFlow::WaitUntil(due));
+                return;
+            }
+            p.last = Instant::now();
+            p.engine.spin_event_loop();
+            p.signals.dirty.set(false);
+            p.view.paint();
+            let (w, h) = (p.size.width, p.size.height);
+            if let Some(img) = p.surface.read_to_image(web::DeviceIntRect::new(
+                web::DeviceIntPoint::zero(),
+                web::DeviceIntPoint::new(w as i32, h as i32),
+            )) {
+                if self.probe {
+                    let mut hash = 0u32;
+                    for byte in img.as_raw().iter().step_by(733) {
+                        hash = hash.wrapping_mul(31).wrapping_add(*byte as u32);
+                    }
+                    send(json!({"frame":hash}));
+                } else {
+                    let mut out = io::stdout().lock();
+                    let _ = writeln!(
+                        out,
+                        "FLIGHT {}",
+                        json!({"width":img.width(),"height":img.height()})
+                    );
+                    if out.write_all(img.as_raw()).is_err() {
+                        ev.exit();
+                        return;
+                    }
+                    let _ = out.flush();
+                    p.waiting = true;
+                }
+            }
+            p.surface.present();
+        }
+        ev.set_control_flow(if p.signals.animate.get() && p.active && !p.waiting {
+            ControlFlow::WaitUntil(p.last + Duration::from_millis(16))
+        } else {
+            ControlFlow::Wait
+        });
+    }
+}
+impl Page {
+    fn command(&mut self, v: Value, probe: bool) {
+        let n = |key: &str| v[key].as_f64().unwrap_or_default();
+        let point = DevicePoint::new(n("x") as f32, n("y") as f32);
+        let event = match v["cmd"].as_str().unwrap_or_default() {
+            "ack" => {
+                self.waiting = false;
+                return;
+            }
+            "active" => {
+                self.active = v["on"] == true;
+                if self.active {
+                    self.signals.dirty.set(true)
+                }
+                return;
+            }
+            "size" => {
+                self.size = PhysicalSize::new(
+                    n("w").clamp(1., 4096.) as u32,
+                    n("h").clamp(1., 4096.) as u32,
+                );
+                self.scale = n("scale").clamp(0.25, 4.) as f32;
+                let _ = self.window.request_inner_size(self.size);
+                self.view
+                    .set_hidpi_scale_factor(euclid::Scale::new(self.scale));
+                self.view.resize(self.size);
+                self.signals.dirty.set(true);
+                return;
+            }
+            "back" => {
+                self.view.go_back(1);
+                return;
+            }
+            "forward" => {
+                self.view.go_forward(1);
+                return;
+            }
+            "reload" => {
+                self.view.reload();
+                return;
+            }
+            "url" => {
+                if let Ok(url) = Url::parse(v["url"].as_str().unwrap_or(""))
+                    && matches!(url.scheme(), "http" | "https")
+                {
+                    self.view.load(url)
+                }
+                return;
+            }
+            "zoom" => {
+                self.view.set_page_zoom(n("factor").clamp(0.4, 3.) as f32);
+                return;
+            }
+            "paste" => InputEvent::Ime(web::ImeEvent::Commit(
+                v["text"].as_str().unwrap_or("").into(),
+            )),
+            "focus" => {
+                self.view.set_focused(v["on"] == true);
+                return;
+            }
+            "move" => InputEvent::MouseMove(web::MouseMoveEvent::new(point.into())),
+            "button" => InputEvent::MouseButton(web::MouseButtonEvent::new(
+                if v["down"] == true {
+                    web::MouseButtonAction::Down
+                } else {
+                    web::MouseButtonAction::Up
+                },
+                if v["right"] == true {
+                    web::MouseButton::Secondary
+                } else {
+                    web::MouseButton::Primary
+                },
+                point.into(),
+            )),
+            "wheel" => InputEvent::Wheel(web::WheelEvent::new(
+                web::WheelDelta {
+                    x: n("dx"),
+                    y: n("dy"),
+                    z: 0.,
+                    mode: web::WheelMode::DeltaPixel,
+                },
+                point.into(),
+                Modifiers::empty(),
+            )),
+            "key" => {
+                let s = v["key"].as_str().unwrap_or_default();
+                let key = if v["text"] == true {
+                    web::Key::Character(s.to_owned())
+                } else {
+                    match s.parse::<web::NamedKey>() {
+                        Ok(k) => web::Key::Named(k),
+                        Err(_) => return,
+                    }
+                };
+                let mut mods = Modifiers::empty();
+                if v["shift"] == true {
+                    mods |= Modifiers::SHIFT
+                }
+                if v["ctrl"] == true {
+                    mods |= Modifiers::CONTROL
+                }
+                InputEvent::Keyboard(web::KeyboardEvent::new_without_event(
+                    if v["down"] == true {
+                        web::KeyState::Down
+                    } else {
+                        web::KeyState::Up
+                    },
+                    key,
+                    web::Code::Unidentified,
+                    web::Location::Standard,
+                    mods,
+                    false,
+                    false,
+                ))
+            }
+            "graphics" if probe => {
+                self.view
+                    .evaluate_javascript(include_str!("gpu.js"), |res| {
+                        send(json!({"graphics":format!("{res:?}")}))
+                    });
+                return;
+            }
+            "probe" if probe => {
+                self.view
+                    .evaluate_javascript(include_str!("probe.js"), |res| match res {
+                        Ok(JSValue::String(data)) => {
+                            send(json!({"result":serde_json::from_str::<Value>(&data).ok()}))
+                        }
+                        other => send(json!({"result":null,"cause":format!("{other:?}")})),
+                    });
+                return;
+            }
+            _ => return,
+        };
+        self.view.notify_input_event(event);
+    }
+}

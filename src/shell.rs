@@ -127,7 +127,7 @@ impl Flight {
                     let on = j == self.i;
                     let body = Rect::from_min_max(a.min, a.max - vec2(30., 0.));
                     let b = u.interact(body, Id::new(("tab", j)), Sense::click_and_drag());
-                    let title = if t.busy.is_some() {
+                    let title = if t.busy.is_some() || t.live.as_ref().is_some_and(|l| l.loading) {
                         "Loading…"
                     } else if !t.error.is_empty() {
                         "Can't open page"

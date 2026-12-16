@@ -5,8 +5,9 @@ Flight is a developer preview. Use trusted test pages and synthetic data only. D
 ## Boundaries
 
 - Network requests may follow redirects and load subresources. Navigation cookies are in memory. Browser-grade isolation, origin policy enforcement and content sandboxing are incomplete.
-- Public page JavaScript is disabled. The optional **--local-scripts** flag enables a small inline-script bridge only on numeric loopback addresses. Use it only with local fixtures you control. The worker has a timeout, no provided host bindings and a cleared environment, but no OS-level sandbox.
-- GET fields are included in the resulting URL and history. Never enter secrets. Password fields and POST forms are excluded.
+- Live tabs run remote JavaScript in a separate process with the user's OS privileges. Process separation alone cannot contain a compromised engine.
+- Live forms can send data to websites. Use synthetic values only. The static reader has limited GET support and an optional loopback Boa worker enabled with **--local-scripts**.
+- Live checks contact public websites. Review local reports for URLs, console messages and page content before sharing them.
 - AI providers receive submitted drafts. Review the endpoint, model, URL suggestions and page text. Keep API keys out of prompts, tickets and screenshots.
 
 ## Private reporting

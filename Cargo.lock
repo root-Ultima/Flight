@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "flight"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
