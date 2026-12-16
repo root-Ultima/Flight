@@ -1,5 +1,17 @@
 # Flight changelog
 
+## Unreleased
+
+### Video discovery and playback
+
+- Restored YouTube result lists when populated video cards remain hidden after navigation. Standard watch links open in a fresh document to avoid stalled player initialization.
+- Deferred auxiliary audio playback until the decoder has data, and added drift correction across fragmented media transitions.
+
+### Rendering and connectivity
+
+- Reduced pixel scanning around narrow frame updates by comparing unchanged margins in bulk.
+- Added Windows plugin discovery for SRTP and SCTP transport in WebRTC data channels.
+
 ## 0.4.3 · 2026-12-16
 
 ### Streaming media

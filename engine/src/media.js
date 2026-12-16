@@ -231,19 +231,31 @@
   function mediaFor(source, type) {
     if (!type.startsWith("audio/")) return source.element;
     if (!source.audio) {
-      const a = (source.audio = new Audio()),
+      const a = (source.audio = document.createElement("audio")),
         v = source.element;
-      const sync = (source.sync = () => {
-        a.muted = v.muted;
-        a.volume = v.volume;
-        a.playbackRate = v.playbackRate;
-        if (
-          a.readyState > 0 &&
-          !a.seeking &&
-          v.seeking &&
-          Math.abs(v.currentTime - a.currentTime) > 0.4
-        )
-          a.currentTime = v.currentTime;
+      let catchUp;
+      const sync = (source.sync = (event) => {
+        if (a.muted !== v.muted) a.muted = v.muted;
+        if (a.volume !== v.volume) a.volume = v.volume;
+        if (a.playbackRate !== v.playbackRate) a.playbackRate = v.playbackRate;
+        stats.audioTime = a.currentTime;
+        stats.audioState = [a.readyState, a.paused, a.seeking, a.error?.code];
+        stats.drift = a.currentTime - v.currentTime;
+        if (!a.currentSrc || a.readyState < 2) return;
+        // Fragmented MP4 snapshots can reject a seek during decoder rollover.
+        // Hold leading audio briefly instead of repeatedly seeking both tracks.
+        clearTimeout(catchUp);
+        const delta = a.currentTime - v.currentTime;
+        if (event?.type === "seeked" && !a.seeking && Math.abs(delta) > 1) {
+          const track = source.sourceBuffers.find(b => b.el === a);
+          if (track && v.currentTime >= track.base && v.currentTime < track.until)
+            a.currentTime = v.currentTime;
+        }
+        if (!v.paused && !v.ended && delta > 0.35 && !a.seeking) {
+          a.pause();
+          catchUp = setTimeout(sync, 150);
+          return;
+        }
         if (v.paused || v.ended) a.pause();
         else if (a.paused) a.play().catch(() => {});
       });
@@ -257,6 +269,8 @@
         "seeked",
       ])
         v.addEventListener(e, sync);
+      source.cancelSync = () => clearTimeout(catchUp);
+      a.preload = "auto";
       a.addEventListener("canplay", sync);
       sync();
     }
@@ -633,6 +647,7 @@
         ])
           v.removeEventListener(e, this.sync);
         this.audio.removeEventListener("canplay", this.sync);
+        this.cancelSync();
         this.audio.pause();
         this.audio.removeAttribute("src");
         this.audio = null;

@@ -78,6 +78,11 @@ impl WebViewDelegate for Signals {
     fn hide_embedder_control(&self, _: WebView, id: web::EmbedderControlId) {
         self.controls.hide(id)
     }
+    fn request_permission(&self, _: WebView, request: web::PermissionRequest) {
+        // This API has no requesting-frame origin. Never infer it from the
+        // top-level page, which could embed a different origin.
+        request.deny();
+    }
     fn notify_load_status_changed(&self, _: WebView, status: web::LoadStatus) {
         send(json!({"status":format!("{status:?}")}))
     }
@@ -205,7 +210,14 @@ impl ApplicationHandler<Msg> for App {
             None,
         )));
         manager.add_script(Rc::new(web::UserScript::new(
-            concat!(include_str!("svg.js"), "\n", include_str!("select.js")).into(),
+            concat!(
+                include_str!("svg.js"),
+                "\n",
+                include_str!("select.js"),
+                "\n",
+                include_str!("results.js")
+            )
+            .into(),
             None,
         )));
         if cfg!(feature = "media") {
@@ -526,6 +538,10 @@ fn changed_columns(old: &[u8], new: &[u8], stride: usize) -> std::ops::Range<usi
     let mut left = stride;
     let mut right: usize = 0;
     for (a, b) in old.chunks_exact(stride).zip(new.chunks_exact(stride)) {
+        // Compare equal margins in bulk on mostly static pages.
+        if a[..left] == b[..left] && a[right..] == b[right..] {
+            continue;
+        }
         if let Some(i) = a[..left]
             .chunks_exact(4)
             .zip(b[..left].chunks_exact(4))

@@ -83,6 +83,53 @@ document.querySelector("form").onsubmit=e=>{
 };
 result.textContent="script "+(7*6);
 </script>"""
+            if self.path == "/rtc":
+                data += b"""<script>
+                (async()=>{
+                  const peers=[new RTCPeerConnection({iceServers:[]}),new RTCPeerConnection({iceServers:[]})];
+                  const [a,b]=peers;
+                  const pending=[[],[]];
+                  peers.forEach((peer,i)=>peer.onicecandidate=({candidate})=>{
+                    if(!candidate)return;
+                    const other=peers[1-i];
+                    if(other.remoteDescription)other.addIceCandidate(candidate);
+                    else pending[1-i].push(candidate);
+                  });
+                  async function describe(i,desc){
+                    await peers[i].setRemoteDescription(desc);
+                    for(const c of pending[i])await peers[i].addIceCandidate(c);
+                  }
+                  b.ondatachannel=e=>e.channel.onmessage=m=>{
+                    result.textContent="received:"+m.data;
+                    peers.forEach(p=>p.close());
+                  };
+                  const channel=a.createDataChannel("flight");
+                  channel.onopen=()=>setTimeout(()=>channel.send("local"),100);
+
+                  await a.setLocalDescription(await a.createOffer());
+                  await describe(1,a.localDescription);
+                  await b.setLocalDescription(await b.createAnswer());
+                  await describe(0,b.localDescription);
+                })().catch(e=>result.textContent=String(e));
+                </script>"""
+            if self.path == "/seek":
+                data += b"""<video muted autoplay src="/clip.webm"></video><script>
+                const v=document.querySelector("video");
+                v.addEventListener("playing",async()=>{
+                  v.pause();
+                  for(const fraction of [.65,.15]){
+                    const target=v.duration*fraction;
+                    await new Promise(resolve=>{
+                      v.addEventListener("seeked",resolve,{once:true});
+                      v.currentTime=target;
+                    });
+                    if(Math.abs(v.currentTime-target)>.12)return;
+                  }
+                  const start=v.currentTime;
+                  v.ontimeupdate=()=>{if(v.currentTime>start+.15)result.textContent="sought"};
+                  await v.play();
+                },{once:true});
+                </script>"""
             if self.path == "/append":
                 data += b"""<video muted loop autoplay></video><script>
                 const v = document.querySelector('video'), source=new MediaSource();
@@ -174,7 +221,7 @@ def check(item):
     try:
         while (
             time.monotonic() - started
-            < ((90 if long_video else 42) if name == "youtube" else 24)
+            < ((90 if long_video else 42) if name in ("youtube", "search") else 24)
             and p.poll() is None
         ):
             if time.monotonic() - last_probe > 0.65:
@@ -211,7 +258,22 @@ def check(item):
                     send("graphics")
                     measured = True
                 continue
-            if name == "controls":
+            if name == "search" and "results" not in report:
+                results = sample.get("search") or {}
+                rect = results.get("target")
+                if rect and results["thumbnails"] and 0 <= rect["top"] < 670:
+                    x = rect["left"] + rect["width"] / 2
+                    y = min(665, rect["top"] + rect["height"] / 2)
+                    send("move", x=x, y=y)
+                    for down in (True, False):
+                        send("button", x=x, y=y, down=down)
+                    report["results"] = results
+                continue
+            if name == "rtc":
+                report["ok"] = sample.get("fixture") == "received:local"
+            elif name == "seek":
+                report["ok"] = sample.get("fixture") == "sought"
+            elif name == "controls":
                 report["ok"] = (
                     sample.get("fixture") == "resumed"
                     and sample.get("videoWidth", 0) > 0
@@ -240,9 +302,9 @@ def check(item):
                     for down in (True, False):
                         send("key", key="Enter", down=down)
                 report["ok"] = sample.get("fixture") == "rust cookie"
-            elif name in ("video", "youtube", "append"):
+            elif name in ("video", "youtube", "append", "search"):
                 b = sample.get("button")
-                if name == "youtube" and b and b["width"] and not sent:
+                if name in ("youtube", "search") and b and b["width"] and not sent:
                     sent = 1
                     x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
                     send("move", x=x, y=y)
@@ -250,7 +312,7 @@ def check(item):
                         send("button", x=x, y=y, down=down)
                 report["ok"] = (
                     (sample.get("video") or 0)
-                    > ((50 if long_video else 10) if name == "youtube" else 0.25)
+                    > ((50 if long_video else 10) if name in ("youtube", "search") else 0.25)
                     and sample.get("videoWidth", 0) > 0
                     and len(frames) >= 3
                 )
@@ -264,10 +326,14 @@ def check(item):
                 report["ok"] = bool(
                     sample.get("body", 0) > 80 and sample.get("links", 0) > 0
                 )
-            if name == "youtube":
+            if name in ("youtube", "search"):
                 t = time.monotonic() - started
                 value = sample.get("video") or 0
                 report.setdefault("progress", []).append(round(value, 2))
+                stream = sample.get("stream") or {}
+                if stream.get("audioTime") is not None:
+                    report.setdefault("audio_s", []).append(round(stream["audioTime"], 3))
+                    report.setdefault("drift_s", []).append(round(stream["drift"], 3))
                 native = sample.get("nativeTime") or 0
                 if (
                     sample.get("videoWidth", 0) > 0
@@ -288,9 +354,21 @@ def check(item):
                     high = value
                 elif value < high - 1:
                     report["clock_regressed"] = True
+                if report["ok"] and stream.get("audioState"):
+                    report["ok"] = (
+                        stream.get("audioTime", 0) > 5
+                        and not stream["audioState"][3]
+                    )
                 if long_video:
+                    audio = report.get("audio_s", [])
+                    report["audio_progress"] = (
+                        bool(audio) and audio[-1] > 48
+                        and abs(audio[-1] - value) < 1.0
+                        and not stream["audioState"][3]
+                    )
                     report["ok"] = (
                         report["ok"]
+                        and report["audio_progress"]
                         and decoded > 45
                         and report.get("max_gap_s", 0) < 3
                         and not report.get("clock_regressed")
@@ -329,6 +407,8 @@ if __name__ == "__main__":
     threading.Thread(target=server.serve_forever, daemon=True).start()
     local = "http://127.0.0.1:" + str(server.server_port)
     sites = {
+        "search": "https://www.youtube.com/results?search_query=big+buck+bunny",
+        "rtc": local + "/rtc",
         "input": local,
         "session": local + "/session",
         "graphics": local,
@@ -346,6 +426,7 @@ if __name__ == "__main__":
         "youtube": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
     }
     if (root / "target/clip.webm").exists():
+        sites["seek"] = local + "/seek"
         sites["controls"] = local + "/controls"
         sites["video"] = local + "/movie"
         sites["append"] = local + "/append"

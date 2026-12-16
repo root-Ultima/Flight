@@ -3,6 +3,17 @@
     v = document.querySelector("video");
   let gl = false;
   return JSON.stringify({
+    search: location.pathname === "/results" ? (() => {
+      const cards = [...document.querySelectorAll('ytd-search a[href^="/watch?"]')]
+        .filter(e => e.offsetWidth && e.offsetHeight);
+      const pictures = [...document.querySelectorAll("ytd-search img")]
+        .filter(e => e.naturalWidth > 100 && e.offsetWidth && e.offsetHeight);
+      const target = cards.find(e => e.querySelector("img")?.naturalWidth > 100);
+      return {
+        links: cards.length, thumbnails: pictures.length,
+        target: target?.getBoundingClientRect().toJSON(),
+      };
+    })() : undefined,
     stream: window.__flightMediaStats,
     cacheApi: typeof caches,
     db: typeof indexedDB,

@@ -2,6 +2,15 @@
 
 Use the standalone Servo renderer and Rust desktop on all platforms. Never import a personal profile. Chrome is an optional external reference. Keep the default live loop to YouTube, Discord and Three.js. Run targeted local tests for each change.
 
+## Implementation order and release criteria
+
+| Area | Current change | Next acceptance check |
+| --- | --- | --- |
+| Performance | Skip pixel searches when the margins of a frame patch are unchanged. | Measure readback, copy, upload and private bytes independently. Compare 1, 5 and 20 tabs before selecting a shared texture backend. |
+| Media | Load search results, follow a thumbnail, wait for audio readiness and track both decoders. | Exercise 30 minutes, seek across segment boundaries, verify actual sound against a timed flash and repeat after throttling. |
+| Browser features | Stage Windows SRTP and SCTP plugins, check a local data channel and explicitly deny unscoped permission requests. | Verify requesting-frame origins, sandbox isolation, revocation, authenticated storage and two-way synthetic calls before enabling real accounts. |
+| Compatibility | Add a search-to-play workflow and local seek checks. Run offline segment checks in desktop CI. | Compare screenshots and input on all three desktop platforms and run the full renderer tests on native GPU hosts. |
+
 ## 1. Diagnose stalls and broken interactions
 
 | Work | Completion criteria |

@@ -24,6 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: cargo fmt --manifest-path engine/Cargo.toml --check
+      - run: node tools/mediacheck.cjs
       - run: python tools/guard.py
       - run: python tools/verify.py
       - run: python tools/notices.py

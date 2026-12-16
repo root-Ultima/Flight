@@ -5,6 +5,9 @@ Build the web process first using the [setup instructions](../README.md#build-an
 | Command | Coverage |
 | --- | --- |
 | `python tools/webcheck.py` | Three public cases, up to two processes at once |
+| `python tools/webcheck.py search` | Require visible YouTube links and decoded thumbnails, click one and verify playback |
+| `python tools/webcheck.py rtc` | One local data channel message without external ICE servers, camera or microphone |
+| `python tools/webcheck.py seek` | Seek forward and backward and resume a local WebM clip |
 | `python tools/webcheck.py youtube` | Reproduce one failing case |
 | `python tools/webcheck.py --sustained` | Public YouTube continuity check with a separate report |
 | `python tools/webcheck.py session graphics input` | Synthetic POST and logout, isolated renderer, shader drawing after resize and scripted form input |
