@@ -10,7 +10,41 @@ fs.mkdirSync(dir, { recursive: true });
 const width = 1080,
   height = 680;
 const server = http.createServer((req, res) => {
+  if (req.url === "/clip.webm") {
+    const bytes = fs.readFileSync("target/clip.webm");
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+    const headers = {"Content-Type":"video/webm","Accept-Ranges":"bytes"};
+    if(range){
+      const start=Number(range[1]),end=Math.min(bytes.length-1,Number(range[2]||bytes.length-1));
+      if(start>end){res.writeHead(416,{"Content-Range":"bytes */"+bytes.length});return res.end();}
+      res.writeHead(206,{...headers,"Content-Length":end-start+1,
+        "Content-Range":"bytes "+start+"-"+end+"/"+bytes.length});
+      return res.end(bytes.subarray(start,end+1));
+    }
+    res.writeHead(200, {...headers,"Content-Length":bytes.length});
+    return res.end(bytes);
+  }
   res.writeHead(200, { "Content-Type": "text/html" });
+  if (req.url === "/motion") return res.end(`<!doctype html>
+    <style>body{margin:0;background:#123}canvas,video{display:block;width:320px;height:180px}</style>
+    <canvas width="320" height="180"></canvas><video muted preload="auto" src="/clip.webm"></video>
+    <script>
+    const canvas=document.querySelector("canvas"), gl=canvas.getContext("webgl2"),
+      video=document.querySelector("video");
+    function draw(r,g,b) {gl.clearColor(r,g,b,1);gl.clear(gl.COLOR_BUFFER_BIT)}
+    draw(1,0,0);
+    let held=false;
+    onkeydown=e=>{if(e.code==="KeyW")held=true};
+    onkeyup=e=>{if(e.code==="KeyW")held=false};
+    canvas.onmousedown=()=>{if(held)requestAnimationFrame(()=>draw(0,1,0))};
+    video.onloadedmetadata=()=>{video.currentTime=video.duration*.7};
+    video.onseeked=()=>{
+      if(video.currentTime>video.duration*.6) video.currentTime=video.duration*.2;
+      else if(Math.abs(video.currentTime-video.duration*.2)<.15)
+        document.body.style.background="#113355";
+    };
+    </script>`);
+
   res.end(`<!doctype html><style>body{margin:0;background:#123;height:2000px}button{position:absolute;left:40px;top:40px;width:150px;height:60px;border:none;background:#cc3300;color:white;font:20px Arial}#box{position:absolute;top:300px;width:100%;height:300px;background:#008877}</style>
  <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;left:250px;top:40px" width="80" height="60" viewBox="0 0 80 60"><path fill="#00ff00" d="M0 0H80V60H0Z"/></svg>
  <button onclick="this.style.background='#00aa00';this.textContent='Clicked'">Click</button><div id=box></div>
@@ -80,12 +114,15 @@ async function run() {
   try {
     for (const [name, url] of Object.entries({
       controls: "http://127.0.0.1:" + server.address().port,
+      ...(fs.existsSync("target/clip.webm") ? {motion:"http://127.0.0.1:"+server.address().port+"/motion"} : {}),
+      ...(process.argv.includes("--local") ? {} : {
+      three: "https://threejs.org/examples/webgl_geometry_cube.html",
       example: "https://example.com/",
-      discord: "https://discord.com/login",
+      discord: "https://discord.com/login"}),
     })) {
       const page = await browser.newPage({
         viewport: { width, height },
-        deviceScaleFactor: 1,
+        deviceScaleFactor: 1, colorScheme: "dark",
       });
       const live = launch(url);
       async function compare(key) {
@@ -148,7 +185,31 @@ async function run() {
       try {
         await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
         await wait(name === "discord" ? 14000 : 2500);
+        if (name==="motion") {
+          await page.keyboard.down("w");
+          live.send({cmd:"key",key:"w",code:"KeyW",text:true,down:true});
+          await page.mouse.click(70,70);
+          live.send({cmd:"move",x:70,y:70});
+          for (const down of [true,false]) live.send({cmd:"button",x:70,y:70,down});
+          await page.keyboard.up("w");
+          live.send({cmd:"key",key:"w",code:"KeyW",text:true,down:false});
+          await wait(500);
+        }
+        if(name==="three"){
+          await wait(4000);
+          const initial=live.frame();
+          const first=await page.screenshot();
+          await wait(700);
+          if(!initial || initial.equals(live.frame()) || first.equals(await page.screenshot()))
+            throw Error("Three.js animation stopped");
+        }
         await compare(name);
+        if(name==="motion") {
+          for(const image of [live.frame(),PNG.sync.read(await page.screenshot()).data]){
+            if(image.readUInt32BE(4*(70*width+70))!==0x00ff00ff) throw Error("WebGL input");
+            if(image.readUInt32BE(4*(400*width+400))!==0x113355ff) throw Error("Seek");
+          }
+        }
         if (
           name === "controls" &&
           live.frame().readUInt32BE(4 * (60 * width + 270)) !== 0x00ff00ff
@@ -184,7 +245,7 @@ async function run() {
     )
       throw Error("Input mismatch");
     if (
-      results.chromeContrast.dark > 5000 &&
+      results.chromeContrast?.dark > 5000 &&
       results.flightContrast.dark < 5000
     )
       throw Error("Missing high-contrast graphic");

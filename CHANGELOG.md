@@ -4,6 +4,9 @@
 
 ### Playback and input
 
+- Overlapped frame preparation with desktop texture upload for video and WebGL while keeping the presentation queue bounded.
+- Preserved the latest scrub position when a replacement decoder is still opening.
+
 - Added cross-segment seeking within retained media, bounded startup scheduling and a single recovery attempt for first-frame stalls.
 - Preserved pointer capture during multi-button drags when one button remains held.
 

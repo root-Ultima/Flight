@@ -30,7 +30,6 @@ pub struct Live {
     dialog: Option<widgets::Dialog>,
     text_requested: bool,
     pub open_tab: Option<String>,
-    ack_pending: bool,
     scale_factor: f32,
     pub failed: bool,
     pub loading: bool,
@@ -133,7 +132,10 @@ impl Live {
             cmd.env("GST_PLUGIN_SYSTEM_PATH_1_0", dir.join("lib/gstreamer-1.0"));
         }
         let (tx, commands) = mpsc::sync_channel::<Value>(256);
-        let (updates, rx) = mpsc::sync_channel(32);
+        // Keep at most one frame queued while the next frame is being read.
+        // Never drop a patch, since later patches depend on its pixels.
+        let (updates, rx) = mpsc::sync_channel(1);
+        let frame_tx = tx.clone();
         let ctx = c.clone();
         std::thread::spawn(move || {
             let Ok(mut child) = cmd.spawn() else {
@@ -164,6 +166,7 @@ impl Live {
             {
                 return;
             }
+            ctx.request_repaint();
             std::thread::spawn(move || {
                 for cmd in commands {
                     if writeln!(input, "{cmd}").is_err() {
@@ -222,10 +225,15 @@ impl Live {
                     Update::Info(v)
                 };
 
+                let frame = matches!(update, Update::Frame(..));
                 if updates.send(update).is_err() {
                     return;
                 }
                 ctx.request_repaint();
+                // Let Servo prepare the next frame during texture upload.
+                if frame && frame_tx.send(json!({"cmd":"ack"})).is_err() {
+                    break;
+                }
             }
             let _ = updates.send(Update::Stopped);
             ctx.request_repaint();
@@ -247,7 +255,6 @@ impl Live {
             dialog: None,
             text_requested: false,
             open_tab: None,
-            ack_pending: false,
             scale_factor: 1.,
             failed: false,
             loading: true,
@@ -400,17 +407,7 @@ impl Live {
                                 Some(c.load_texture("Flight web", frame, TextureOptions::LINEAR))
                         }
                     }
-                    self.ack_pending = true
                 }
-            }
-        }
-        if self.ack_pending {
-            self.ack_pending = matches!(
-                self.tx.try_send(json!({"cmd":"ack"})),
-                Err(mpsc::TrySendError::Full(_))
-            );
-            if self.ack_pending {
-                c.request_repaint();
             }
         }
     }

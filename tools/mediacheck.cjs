@@ -68,6 +68,7 @@ async function test() {
   assert.equal(b.base, 0);
   assert.equal(el.currentTime, 0.02);
   b.until = 0.04;
+  el.currentTime = 0.17;
   el.currentTime = 0.18;
   el.dispatchEvent(new Event("canplay"));
   assert.equal(b.base, 0.16);

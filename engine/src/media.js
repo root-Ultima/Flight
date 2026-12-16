@@ -416,6 +416,11 @@
         }
       }
       this.pendingSeek = undefined;
+      // While the replacement decoder is opening, the last scrub wins.
+      if (this.openingSeek !== undefined) {
+        this.openingSeek = target;
+        return;
+      }
       nativeClock.set.call(this.el, Math.max(0, target - this.base));
     }
     dispose() {
@@ -581,6 +586,7 @@
       this.base = parts ? next.start : 0;
       this.published = parts && stop ? stop.first : this.segments.at(-1)?.last;
       const url = make(new Blob(parts || this.chunks, { type: this.type }));
+      this.openingSeek = selected ? position : undefined;
       desc.set.call(el, url);
       if (this.previous) release(this.previous);
       this.previous = url;
@@ -596,9 +602,11 @@
               })
               .catch(() => {});
           };
-          if ((!parts && position > 0.1) || (selected && position > this.base)) {
+          const requested = this.openingSeek ?? position;
+          this.openingSeek = undefined;
+          if ((!parts && requested > 0.1) || (selected && requested > this.base)) {
             el.addEventListener("seeked", restore, { once: true });
-            nativeClock.set.call(el, Math.max(0, position - this.base));
+            nativeClock.set.call(el, Math.max(0, requested - this.base));
           }
           restore();
         },
@@ -608,6 +616,7 @@
     abort() {
       if (!this.updating) return;
       clearTimeout(this.updateTask);
+      this.pendingSeek = undefined;
       this.updating = false;
       setTimeout(() => {
         evt(this, "abort");
