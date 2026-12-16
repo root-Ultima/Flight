@@ -1,6 +1,6 @@
 [package]
 name="flight-web"
-version="0.4.1"
+version="0.4.2"
 edition="2024"
 [features]
 media=["servo/media-gstreamer"]

@@ -7,6 +7,8 @@ Build the web process first using the [setup instructions](../README.md#build-an
 | `python tools/webcheck.py` | Three public cases, up to two processes at once |
 | `python tools/webcheck.py youtube` | Reproduce one failing case |
 | `python tools/webcheck.py input graphics` | Local scripted form and cookie test, WebGL 2 pixel readback |
+| `python tools/interaction.py` | Local startup, 24 key-to-frame samples, link status, cursors, dropdown and prompt |
+| `cargo test --release --locked live::desktop_cursor_feedback -- --ignored --exact` | Real staged renderer and desktop cursor output in an egui test window |
 | `python tools/framecheck.py` | Desktop transport, pixel colors, click navigation, resize and history |
 | `python tools/webcheck.py --all` | Expanded suite including reference sites and local fixtures |
 

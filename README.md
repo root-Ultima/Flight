@@ -55,7 +55,9 @@ The [desktop workflow](.github/workflows/desktop.yml) checks the shell and scrip
 | Restore tab | Ctrl+Shift+T | Command+Shift+T |
 | Reload | Ctrl+R | Command+R |
 | Session bookmark | Ctrl+D | Command+D |
-| Next tab | Ctrl+Tab | Ctrl+Tab |
+| Next or previous tab | Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Open link in background | Ctrl+click or middle-click | Command+click or middle-click |
+| Zoom in, out or reset | Ctrl+Plus / Minus / 0 | Command+Plus / Minus / 0 |
 
 ## Flight AI
 

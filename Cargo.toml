@@ -1,9 +1,10 @@
 [package]
 name = "flight"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 
 [dependencies]
+bytemuck = "1"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts","x11","wayland"] }
 scraper = "0.23"
 serde_json = "1.0.157"

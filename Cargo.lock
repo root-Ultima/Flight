@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "flight"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -1239,6 +1239,7 @@ dependencies = [
  "blitz-html",
  "blitz-paint",
  "blitz-traits",
+ "bytemuck",
  "data-url",
  "eframe",
  "getrandom 0.3.4",

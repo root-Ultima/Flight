@@ -3,6 +3,7 @@ mod ai;
 mod compat;
 mod engine;
 mod live;
+mod widgets;
 mod youtube;
 
 mod shell;
@@ -264,6 +265,9 @@ impl eframe::App for Flight {
                     }
                 });
             });
+        if let Some(live) = &mut t.live {
+            live.page_text(self.ai);
+        }
         if self.ai
             && let Some(url) = self.assistant.show(c, &t.page)
         {
@@ -354,6 +358,11 @@ impl eframe::App for Flight {
         }
         if let Some(url) = dest {
             t.visit(c, url)
+        }
+        if let Some(url) = t.live.as_mut().and_then(|l| l.open_tab.take()) {
+            let mut tab = Tab::default();
+            tab.visit(c, url);
+            self.tabs.push(tab);
         }
     }
 }

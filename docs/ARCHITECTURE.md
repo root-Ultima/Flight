@@ -25,6 +25,14 @@ flowchart LR
 
 The window retains navigation history and session bookmarks. Closed tabs retain URL history rather than a full document. In live mode, the shell sends navigation, resize and input events over standard input. The renderer returns status and pixel frames over standard output. Only one frame waits for acknowledgement at a time. Background tabs stop painting. The engine injects document-local cache and experimental media adapters. Tests enable additional probes explicitly.
 
+## Interaction and rendering
+
+Flight consumes Servo cursor and status callbacks independently of texture updates. The link destination provides a fallback for anchors when Servo supplies no hand cursor. Pointer samples are coalesced only between adjacent movement events while no button is held. Drag paths keep intermediate samples. A per-tab serial identifies each outstanding website dialog so a stale response cannot answer a later request.
+
+The renderer compares frames in two stages. It first excludes unchanged rows, then narrows the left and right margins. When changes occupy at least three quarters of the width it sends contiguous rows instead of repacking them. The desktop validates both offsets against the full dimensions before allocating texture pixels. The renderer still reads back the entire surface and holds one previous frame during active browsing. The optimization targets pipe and upload traffic. A fresh full frame restores a tab after it becomes active.
+
+Read the [responsiveness review](RESPONSIVENESS.md) for measurement scope and remaining work.
+
 ## Static reader
 
 A shared agent keeps top-level cookies in memory. Resources use a separate agent per rendered document, four workers, a request cap and a per-response byte limit. Layout, painting and texture uploads still run on the UI thread.

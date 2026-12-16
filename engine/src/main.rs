@@ -1,5 +1,7 @@
 //! Flight web content process. The UI owns navigation and the page viewport.
 //! Only fixed browser commands and typed JSON cross the process boundary.
+mod controls;
+
 use serde_json::{Value, json};
 use servo::{
     self as web, DevicePoint, InputEvent, JSValue, Modifiers, RenderingContext, WebView,
@@ -44,6 +46,7 @@ fn send(v: Value) {
     let _ = out.flush();
 }
 struct Signals {
+    controls: controls::Controls,
     dirty: Cell<bool>,
     animate: Cell<bool>,
 }
@@ -63,15 +66,19 @@ impl WebViewDelegate for Signals {
     fn notify_page_title_changed(&self, _: WebView, t: Option<String>) {
         send(json!({"title":t.unwrap_or_default()}))
     }
-    fn notify_load_status_changed(&self, view: WebView, status: web::LoadStatus) {
-        if matches!(status, web::LoadStatus::Complete) {
-            view.evaluate_javascript("document.body?.innerText?.slice(0,6000)", |r| {
-                if let Ok(JSValue::String(s)) = r {
-                    send(json!({"text":s}))
-                }
-            });
-        }
-
+    fn notify_cursor_changed(&self, _: WebView, cursor: web::Cursor) {
+        send(json!({"cursor":format!("{cursor:?}")}))
+    }
+    fn notify_status_text_changed(&self, _: WebView, status: Option<String>) {
+        send(json!({"link":status.unwrap_or_default().chars().take(4096).collect::<String>()}))
+    }
+    fn show_embedder_control(&self, view: WebView, control: web::EmbedderControl) {
+        self.controls.show(view, control)
+    }
+    fn hide_embedder_control(&self, _: WebView, id: web::EmbedderControlId) {
+        self.controls.hide(id)
+    }
+    fn notify_load_status_changed(&self, _: WebView, status: web::LoadStatus) {
         send(json!({"status":format!("{status:?}")}))
     }
     fn show_console_message(&self, _: WebView, level: web::ConsoleLogLevel, message: String) {
@@ -102,7 +109,9 @@ struct Page {
     scale: f32,
     active: bool,
     waiting: bool,
+
     bands: bool,
+    patches: bool,
     previous: Vec<u8>,
     last: Instant,
 }
@@ -178,6 +187,7 @@ impl ApplicationHandler<Msg> for App {
             .event_loop_waker(Box::new(self.wake.clone()))
             .build();
         let signals = Rc::new(Signals {
+            controls: Default::default(),
             dirty: Cell::new(true),
             animate: Cell::new(false),
         });
@@ -187,7 +197,7 @@ impl ApplicationHandler<Msg> for App {
             None,
         )));
         manager.add_script(Rc::new(web::UserScript::new(
-            include_str!("svg.js").into(),
+            concat!(include_str!("svg.js"), "\n", include_str!("select.js")).into(),
             None,
         )));
         if cfg!(feature = "media") {
@@ -219,7 +229,9 @@ impl ApplicationHandler<Msg> for App {
             scale: 1.,
             active: true,
             waiting: false,
+
             bands: false,
+            patches: false,
             previous: Vec::new(),
             last: Instant::now(),
         });
@@ -241,11 +253,12 @@ impl ApplicationHandler<Msg> for App {
         let Some(p) = &mut self.page else { return };
         let due = p.last + Duration::from_millis(16);
         if p.active && !p.waiting && (p.signals.dirty.get() || p.signals.animate.get()) {
-            if Instant::now() < due {
+            if !p.signals.dirty.get() && Instant::now() < due {
                 ev.set_control_flow(ControlFlow::WaitUntil(due));
                 return;
             }
             p.last = Instant::now();
+
             p.engine.spin_event_loop();
             p.signals.dirty.set(false);
             p.view.paint();
@@ -267,11 +280,24 @@ impl ApplicationHandler<Msg> for App {
                     let data = img.into_raw();
                     let range = changed_rows(&p.previous, &data, stride);
                     if !range.is_empty() {
+                        let rows = range.start * stride..range.end * stride;
+                        let band = &data[rows.clone()];
+                        let mut columns = 0..stride;
+                        if p.patches && p.previous.len() == data.len() {
+                            columns = changed_columns(&p.previous[rows], band, stride);
+                        }
                         let mut out = io::stdout().lock();
-                        let header = json!({"width":width,"height":range.len(),"y":range.start,"fullHeight":height});
+                        let header = json!({"width":columns.len()/4,"height":range.len(),"x":columns.start/4,"y":range.start,"fullHeight":height,"fullWidth":width});
                         if writeln!(out, "FLIGHT {header}")
                             .and_then(|_| {
-                                out.write_all(&data[range.start * stride..range.end * stride])
+                                if columns.len() == stride {
+                                    return out.write_all(band);
+                                }
+                                let mut packed = std::io::BufWriter::with_capacity(65536, &mut out);
+                                for row in band.chunks_exact(stride) {
+                                    packed.write_all(&row[columns.clone()])?;
+                                }
+                                packed.flush()
                             })
                             .and_then(|_| out.flush())
                             .is_err()
@@ -300,6 +326,19 @@ impl Page {
         let n = |key: &str| v[key].as_f64().unwrap_or_default();
         let point = DevicePoint::new(n("x") as f32, n("y") as f32);
         let event = match v["cmd"].as_str().unwrap_or_default() {
+            "resolve" => {
+                self.signals.controls.resolve(&v);
+                return;
+            }
+            "text" => {
+                self.view
+                    .evaluate_javascript("document.body?.innerText?.slice(0,6000)", |r| {
+                        if let Ok(JSValue::String(s)) = r {
+                            send(json!({"text":s}))
+                        }
+                    });
+                return;
+            }
             "ack" => {
                 self.waiting = false;
                 return;
@@ -308,12 +347,17 @@ impl Page {
                 self.active = v["on"] == true;
                 self.previous = Vec::new();
                 if self.active {
+                    self.view.show();
                     self.signals.dirty.set(true)
+                } else {
+                    self.view.set_focused(false);
+                    self.view.hide()
                 }
                 return;
             }
             "size" => {
                 self.bands = v["bands"] == true;
+                self.patches = self.bands && v["patches"] == true;
                 self.previous = Vec::new();
                 self.size = PhysicalSize::new(
                     n("w").clamp(1., 4096.) as u32,
@@ -358,6 +402,9 @@ impl Page {
                 self.view.set_focused(v["on"] == true);
                 return;
             }
+            "leave" => InputEvent::MouseLeftViewport(web::MouseLeftViewportEvent {
+                focus_moving_to_another_iframe: false,
+            }),
             "move" => InputEvent::MouseMove(web::MouseMoveEvent::new(point.into())),
             "button" => InputEvent::MouseButton(web::MouseButtonEvent::new(
                 if v["down"] == true {
@@ -365,7 +412,9 @@ impl Page {
                 } else {
                     web::MouseButtonAction::Up
                 },
-                if v["right"] == true {
+                if v["middle"] == true {
+                    web::MouseButton::Auxiliary
+                } else if v["right"] == true {
                     web::MouseButton::Secondary
                 } else {
                     web::MouseButton::Primary
@@ -461,4 +510,35 @@ fn physical_code(key: &str, supplied: Option<&str>) -> web::Code {
         _ => key.to_owned(),
     };
     name.parse().unwrap_or(web::Code::Unidentified)
+}
+
+// Bound horizontal scanning by checking only the still-unchanged margins.
+// Large animations generally touch both edges, so skip packing nearly full rows.
+fn changed_columns(old: &[u8], new: &[u8], stride: usize) -> std::ops::Range<usize> {
+    let mut left = stride;
+    let mut right: usize = 0;
+    for (a, b) in old.chunks_exact(stride).zip(new.chunks_exact(stride)) {
+        if let Some(i) = a[..left]
+            .chunks_exact(4)
+            .zip(b[..left].chunks_exact(4))
+            .position(|(x, y)| x != y)
+        {
+            left = i * 4;
+        }
+        if let Some(i) = a[right..]
+            .chunks_exact(4)
+            .zip(b[right..].chunks_exact(4))
+            .rposition(|(x, y)| x != y)
+        {
+            right += (i + 1) * 4;
+        }
+        if right.saturating_sub(left) >= stride * 3 / 4 {
+            return 0..stride;
+        }
+    }
+    if left >= right {
+        0..stride
+    } else {
+        left..right
+    }
 }

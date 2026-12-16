@@ -90,18 +90,23 @@ try:
             continue
         v = json.loads(line[7:])
         if "ready" in v:
-            send(cmd="size", w=900, h=600, scale=1, bands=True)
+            send(cmd="size", w=900, h=600, scale=1, bands=True, patches=True)
         if "width" not in v:
             continue
         w, h, y, full = (v[k] for k in ("width", "height", "y", "fullHeight"))
-        assert 0 <= y < y + h <= full
+        x, screen_w = v["x"], v["fullWidth"]
+        assert 0 <= x < x + w <= screen_w and 0 <= y < y + h <= full
         data = p.stdout.read(w * h * 4)
         assert len(data) == w * h * 4
-        if h == full:
+        if (w, h) == (screen_w, full):
             screen = bytearray(data)
         else:
-            assert len(screen) == w * full * 4
-            screen[y * w * 4 : (y + h) * w * 4] = data
+            assert len(screen) == screen_w * full * 4
+            for row in range(h):
+                i = ((row + y) * screen_w + x) * 4
+                screen[i : i + w * 4] = data[row * w * 4 : (row + 1) * w * 4]
+        patch_width = w
+        w = screen_w
         send(cmd="ack")
 
         def rgb(x, y):
@@ -134,7 +139,10 @@ try:
             stage = 1
             click(150, 170)
         elif stage == 1 and tiles == ["ff00ff", "00ff00", "00ffff"]:
-            assert h < full, "Small canvas change sent full frame"
+            print("Canvas update", patch_width, h, flush=True)
+            assert patch_width <= 64 and h <= 44, (
+                "Small canvas change sent oversized frame"
+            )
             stage = 2
             send(cmd="active", on=False)
             send(cmd="active", on=True)
@@ -144,7 +152,7 @@ try:
         elif stage == 3 and color == "de6416":
             stage = 4
             send(cmd="back")
-            send(cmd="size", w=1200, h=800, scale=2, bands=True)
+            send(cmd="size", w=1200, h=800, scale=2, bands=True, patches=True)
 finally:
     timer.cancel()
     p.kill()
