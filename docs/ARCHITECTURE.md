@@ -46,3 +46,9 @@ A shared agent keeps top-level cookies in memory. Resources use a separate agent
 The script worker is a separate Cargo project with its own dependency lock. Standard input and output carry bounded JSON. Flight passes selected text nodes, the title and inline scripts from an explicitly enabled numeric loopback page. There is no browser network or filesystem binding in the script API. A timeout and interpreter limits provide fault containment, not an OS sandbox.
 
 The assistant uses its own network client without the browsing cookie jar. It receives only submitted drafts. No provider key is intentionally included in document data or committed to source.
+
+## Local rendering diagnostics
+
+Flight writes rate-limited timing events beside the renderer in `web/flight-performance.log`. The file rotates at approximately 1 MiB. Each record contains Unix time, process ID, category and milliseconds. Console errors are counted as events without their messages. Frame acknowledgement time includes the frame production interval. No URL, input, page text or screenshot is recorded here.
+
+The dark preference follows [CSS Color Adjustment](https://www.w3.org/TR/css-color-adjust-1/). The fallback adapts light HTML surfaces in batches. Complex artwork and custom controls can require site-specific adjustments. The renderer separates event processing from [presentation delay](https://web.dev/articles/optimize-inp). Its bounded segment adapter remains a partial implementation of [Media Source Extensions](https://www.w3.org/TR/media-source-2/).

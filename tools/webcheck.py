@@ -83,6 +83,17 @@ document.querySelector("form").onsubmit=e=>{
 };
 result.textContent="script "+(7*6);
 </script>"""
+            if self.path in ("/dark", "/native"):
+                data += b"""<style>body{background:white;color:black}</style>"""
+                if self.path == "/native":
+                    data += b"""<style>@media(prefers-color-scheme:dark){
+                      body{background:#112233;color:white}}</style>"""
+                data += b"""<script>
+                setTimeout(()=>{
+                  const bg=getComputedStyle(document.body).backgroundColor;
+                  result.textContent=matchMedia("(prefers-color-scheme:dark)").matches?bg:"light";
+                },500);
+                </script>"""
             if self.path == "/rtc":
                 data += b"""<script>
                 (async()=>{
@@ -269,7 +280,10 @@ def check(item):
                         send("button", x=x, y=y, down=down)
                     report["results"] = results
                 continue
-            if name == "rtc":
+            if name in ("native", "dark"):
+                expected = "rgb(17, 34, 51)" if name == "native" else "rgb(20, 22, 26)"
+                report["ok"] = sample.get("fixture") == expected
+            elif name == "rtc":
                 report["ok"] = sample.get("fixture") == "received:local"
             elif name == "seek":
                 report["ok"] = sample.get("fixture") == "sought"
@@ -407,6 +421,8 @@ if __name__ == "__main__":
     threading.Thread(target=server.serve_forever, daemon=True).start()
     local = "http://127.0.0.1:" + str(server.server_port)
     sites = {
+        "native": local + "/native",
+        "dark": local + "/dark",
         "search": "https://www.youtube.com/results?search_query=big+buck+bunny",
         "rtc": local + "/rtc",
         "input": local,

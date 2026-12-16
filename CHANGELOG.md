@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Appearance and responsiveness
+
+- Enabled native dark color preference for web content, with adaptive surfaces and text for light pages.
+- Coalesced redundant renderer wakeups and eliminated an extra event loop pass before painting ready frames.
+- Extended segmented playback windows to reduce decoder restarts during streaming.
+
 ### Video discovery and playback
 
 - Restored YouTube result lists when populated video cards remain hidden after navigation. Standard watch links open in a fresh document to avoid stalled player initialization.

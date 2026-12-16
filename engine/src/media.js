@@ -530,7 +530,7 @@
           (s) =>
             s.first > next.first &&
             (s.init !== next.init ||
-              (s.start >= next.start + 13 && s.start < this.until - 2)),
+              (s.start >= next.start + 26 && s.start < this.until - 2)),
         );
       const parts = next && tail(this, next, stop?.first ?? Infinity);
       if (parts && stop) this.until = stop.start;

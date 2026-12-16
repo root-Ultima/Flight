@@ -1,6 +1,11 @@
 //! Flight web content process. The UI owns navigation and the page viewport.
 //! Only fixed browser commands and typed JSON cross the process boundary.
 mod controls;
+mod diagnostics;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use serde_json::{Value, json};
 use servo::{
@@ -30,13 +35,15 @@ enum Msg {
     Exit,
 }
 #[derive(Clone)]
-struct Wake(EventLoopProxy<Msg>);
+struct Wake(EventLoopProxy<Msg>, Arc<AtomicBool>);
 impl web::EventLoopWaker for Wake {
     fn clone_box(&self) -> Box<dyn web::EventLoopWaker> {
         Box::new(self.clone())
     }
     fn wake(&self) {
-        let _ = self.0.send_event(Msg::Wake);
+        if !self.1.swap(true, Ordering::AcqRel) {
+            let _ = self.0.send_event(Msg::Wake);
+        }
     }
 }
 
@@ -87,6 +94,9 @@ impl WebViewDelegate for Signals {
         send(json!({"status":format!("{status:?}")}))
     }
     fn show_console_message(&self, _: WebView, level: web::ConsoleLogLevel, message: String) {
+        if matches!(format!("{level:?}").as_str(), "Error") {
+            diagnostics::record("console_error", 0);
+        }
         if std::env::args().nth(2).as_deref() == Some("--probe")
             && matches!(format!("{level:?}").as_str(), "Error" | "Warn")
         {
@@ -144,7 +154,8 @@ fn main() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let ev = EventLoop::<Msg>::with_user_event().build().unwrap();
     let tx = ev.create_proxy();
-    let wake = Wake(tx.clone());
+    diagnostics::start();
+    let wake = Wake(tx.clone(), Default::default());
     std::thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str(&line) {
@@ -206,7 +217,7 @@ impl ApplicationHandler<Msg> for App {
         });
         let manager = Rc::new(web::UserContentManager::new(&engine));
         manager.add_script(Rc::new(web::UserScript::new(
-            include_str!("cache.js").into(),
+            concat!(include_str!("cache.js"), "\n", include_str!("dark.js")).into(),
             None,
         )));
         manager.add_script(Rc::new(web::UserScript::new(
@@ -237,6 +248,7 @@ impl ApplicationHandler<Msg> for App {
             .url(self.url.clone())
             .delegate(signals.clone())
             .build();
+        view.notify_theme_change(web::Theme::Dark);
         view.show();
         view.set_focused(true);
         self.page = Some(Page {
@@ -258,6 +270,9 @@ impl ApplicationHandler<Msg> for App {
         send(json!({"ready":true}));
     }
     fn user_event(&mut self, ev: &ActiveEventLoop, msg: Msg) {
+        if matches!(msg, Msg::Wake) {
+            self.wake.1.store(false, Ordering::Release);
+        }
         if matches!(msg, Msg::Exit) {
             ev.exit();
             return;
@@ -266,7 +281,11 @@ impl ApplicationHandler<Msg> for App {
         if let Msg::Command(v) = msg {
             p.command(v, self.probe)
         }
+        let t = Instant::now();
         p.engine.spin_event_loop();
+        if t.elapsed().as_millis() > 32 {
+            diagnostics::record("event_loop", t.elapsed().as_millis());
+        }
     }
     fn window_event(&mut self, _: &ActiveEventLoop, _: winit::window::WindowId, _: WindowEvent) {}
     fn about_to_wait(&mut self, ev: &ActiveEventLoop) {
@@ -279,14 +298,29 @@ impl ApplicationHandler<Msg> for App {
             }
             p.last = Instant::now();
 
-            p.engine.spin_event_loop();
+            // User events have already advanced Servo. Only animation timers
+            // need an extra tick when no frame has arrived.
+            if !p.signals.dirty.get() {
+                p.engine.spin_event_loop();
+            }
+            let painting = Instant::now();
+            if p.last.elapsed().as_millis() > 16 {
+                diagnostics::record("animation_tick", p.last.elapsed().as_millis());
+            }
             p.signals.dirty.set(false);
             p.view.paint();
+            let painted = Instant::now();
+            if painting.elapsed().as_millis() > 16 {
+                diagnostics::record("paint", painting.elapsed().as_millis());
+            }
             let (w, h) = (p.size.width, p.size.height);
             if let Some(img) = p.surface.read_to_image(web::DeviceIntRect::new(
                 web::DeviceIntPoint::zero(),
                 web::DeviceIntPoint::new(w as i32, h as i32),
             )) {
+                if painted.elapsed().as_millis() > 10 {
+                    diagnostics::record("readback", painted.elapsed().as_millis());
+                }
                 if self.probe {
                     let mut hash = 0u32;
                     for byte in img.as_raw().iter().step_by(733) {
@@ -333,6 +367,9 @@ impl ApplicationHandler<Msg> for App {
                 }
             }
             p.surface.present();
+            if p.last.elapsed().as_millis() > 32 {
+                diagnostics::record("frame_total", p.last.elapsed().as_millis());
+            }
         }
         ev.set_control_flow(if p.signals.animate.get() && p.active && !p.waiting {
             ControlFlow::WaitUntil(p.last + Duration::from_millis(16))
@@ -360,6 +397,9 @@ impl Page {
                 return;
             }
             "ack" => {
+                if self.waiting && self.last.elapsed().as_millis() > 50 {
+                    diagnostics::record("frame_ack", self.last.elapsed().as_millis());
+                }
                 self.waiting = false;
                 return;
             }
