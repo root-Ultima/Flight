@@ -20,13 +20,19 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: rustup default stable
       - run: rustup component add rustfmt
-      - run: cargo fmt --check
-      - run: cargo test --locked --release
-      - run: cargo build --locked --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tools/guard.py
+      - run: python tools/verify.py
+      - run: python tools/notices.py
       - uses: actions/upload-artifact@v4
         with:
           name: flight-${{ runner.os }}-${{ runner.arch }}
           path: |
-            target/release/flight
-            target/release/flight.exe
+            outputs/Flight.exe
+            outputs/flight
+            outputs/flight-script.exe
+            outputs/flight-script
+            outputs/THIRD_PARTY_NOTICES.txt
           if-no-files-found: error

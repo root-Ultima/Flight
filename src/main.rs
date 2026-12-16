@@ -1,5 +1,9 @@
 #![windows_subsystem = "windows"]
+mod ai;
+mod compat;
 mod engine;
+mod youtube;
+
 mod shell;
 mod view;
 use eframe::egui::*;
@@ -54,12 +58,9 @@ impl Tab {
 struct Flight {
     tabs: Vec<Tab>,
     i: usize,
-    closed: Vec<Tab>,
+    closed: Vec<(Vec<String>, usize)>,
     ai: bool,
-    model: String,
-    prompt: String,
-    answer: String,
-    waiting: Pending<String>,
+    assistant: ai::Assistant,
     marks: Vec<String>,
     focus: bool,
 }
@@ -69,8 +70,16 @@ impl eframe::App for Flight {
 
         let mut close = None;
         if c.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::T))
-            && let Some(t) = self.closed.pop()
+            && let Some((history, pos)) = self.closed.pop()
         {
+            let mut t = Tab {
+                history,
+                pos,
+                ..Tab::default()
+            };
+            if !t.url().is_empty() {
+                t.load(c)
+            }
             self.tabs.push(t);
             self.i = self.tabs.len() - 1;
         }
@@ -97,8 +106,8 @@ impl eframe::App for Flight {
         }
         self.strip(c, &mut new, &mut close);
         if let Some(j) = close {
-            self.tabs[j].view = None;
-            self.closed.push(self.tabs.remove(j));
+            let t = self.tabs.remove(j);
+            self.closed.push((t.history, t.pos));
             if self.closed.len() > 10 {
                 self.closed.remove(0);
             }
@@ -177,53 +186,33 @@ impl eframe::App for Flight {
                     if u.selectable_label(t.reader, "Reader").clicked() {
                         t.reader = !t.reader
                     }
-                    if u.selectable_label(self.ai, "Local AI").clicked() {
+                    if u.selectable_label(self.ai, "Flight AI").clicked() {
                         self.ai = !self.ai
                     }
                 });
             });
-        if self.ai {
-            SidePanel::right("ai").default_width(310.).show(c, |u| {
-                u.heading("Local AI");
-                u.label("Ollama on 127.0.0.1:11434");
-                u.label("Use an installed local model.");
-                u.text_edit_singleline(&mut self.model);
-                if u.button("Copy page text into draft").clicked() {
-                    self.prompt = t
-                        .page
-                        .rows
-                        .iter()
-                        .map(|r| r.0.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                        .chars()
-                        .take(6000)
-                        .collect();
-                }
-                u.add(
-                    TextEdit::multiline(&mut self.prompt)
-                        .desired_rows(9)
-                        .hint_text("Review the draft before sending"),
-                );
-                if u.add_enabled(
-                    self.waiting.is_none() && !self.prompt.trim().is_empty(),
-                    Button::new("Send draft"),
-                )
-                .clicked()
-                {
-                    let (m, p) = (self.model.clone(), self.prompt.clone());
-                    self.waiting = Some(task(c, move || ask(&m, &p)));
-                    self.answer.clear();
-                }
-                if let Some(r) = self.waiting.as_ref().and_then(|r| r.try_recv().ok()) {
-                    self.answer = r.unwrap_or_else(|e| format!("Model unavailable • {e}"));
-                    self.waiting = None;
-                }
-                if self.waiting.is_some() {
-                    u.spinner();
-                }
-                ScrollArea::vertical().show(u, |u| {
-                    u.label(&self.answer);
+        if self.ai
+            && let Some(url) = self.assistant.show(c, &t.page)
+        {
+            dest = Some(url)
+        }
+        if !t.page.forms.is_empty() {
+            TopBottomPanel::top("forms").show(c, |u| {
+                u.collapsing("Page forms • GET", |u| {
+                    ScrollArea::vertical().max_height(180.).show(u, |u| {
+                        for f in &mut t.page.forms {
+                            u.label(&f.target);
+                            for (name, value) in &mut f.fields {
+                                u.horizontal(|u| {
+                                    u.label(name.as_str());
+                                    u.text_edit_singleline(value);
+                                });
+                            }
+                            if u.button("Submit GET").clicked() {
+                                dest = f.submit()
+                            }
+                        }
+                    });
                 });
             });
         }
@@ -317,7 +306,7 @@ fn main() -> eframe::Result {
             Ok(Box::new(Flight {
                 tabs: vec![Tab::default()],
                 focus: true,
-                model: "llama3.2".into(),
+
                 ..Default::default()
             }))
         }),
@@ -364,5 +353,5 @@ fn home(u: &mut Ui, t: &mut Tab, dest: &mut Option<String>) {
         },
     );
     u.add_space(22.);
-    u.small("Preview   /   HTML, CSS and images   /   JavaScript unavailable");
+    u.small("Developer preview   /   HTML, CSS and images   /   Public scripts off");
 }

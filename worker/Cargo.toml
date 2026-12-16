@@ -1,0 +1,11 @@
+[package]
+name = "flight-script"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+boa_engine = { version = "0.22", default-features = false }
+serde_json = "1"
+
+[profile.release]
+strip = true

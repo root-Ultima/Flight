@@ -64,7 +64,7 @@ pub struct View {
 }
 impl View {
     pub fn new(ctx: &Context, base: &str, html: &str) -> Self {
-        let dirty = Arc::new(AtomicBool::new(true));
+        let dirty = Arc::new(AtomicBool::new(false));
         let alive = Arc::new(AtomicBool::new(true));
         let (send, rx) = mpsc::channel::<Job>();
         let recv = Arc::new(Mutex::new(rx));
@@ -88,8 +88,9 @@ impl View {
                         Ok((s, v)) => h.bytes(s, v.into()),
                         Err(e) => h.error(url, e.to_string()),
                     }
-                    dirty.store(true, Ordering::Release);
-                    c.request_repaint();
+                    if !dirty.swap(true, Ordering::AcqRel) {
+                        c.request_repaint_after(Duration::from_millis(50));
+                    }
                 }
             });
         }
@@ -160,14 +161,11 @@ impl View {
         } else {
             Vec2::ZERO
         };
-        if scroll != Vec2::ZERO {
-            self.doc
-                .scroll_viewport_by(scroll.x as f64, scroll.y as f64)
-        }
-        if self.dirty.swap(false, Ordering::AcqRel)
-            || self.size != (w, h, scale)
-            || scroll != Vec2::ZERO
-        {
+        let moved = scroll != Vec2::ZERO
+            && self
+                .doc
+                .scroll_viewport_by_has_changed(scroll.x as f64, scroll.y as f64);
+        if self.dirty.swap(false, Ordering::AcqRel) || self.size != (w, h, scale) || moved {
             let pixels = self.pixels(w, h, scale);
             let image = ColorImage::from_rgba_premultiplied([w as usize, h as usize], &pixels);
             if let Some(t) = self.texture.as_mut() {
@@ -235,4 +233,68 @@ fn painted_page() {
         std::thread::sleep(Duration::from_millis(40));
     }
     panic!("External CSS or PNG was not painted")
+}
+#[cfg(test)]
+mod lab {
+    use super::*;
+    use std::time::Instant;
+    #[test]
+    #[ignore = "public network probe, run through tools/check.py"]
+    fn public_site() {
+        let name = std::env::var("FLIGHT_CASE").unwrap();
+        let (url, expected, requires_js) = match name.as_str() {
+            "example" => ("https://example.com/", "Example Domain", false),
+            "rust" => ("https://rust-lang.org/", "Rust", false),
+            "wikipedia" => (
+                "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+                "Rust",
+                false,
+            ),
+            "search" => (
+                "https://www.youtube.com/results?search_query=rust+language",
+                "YouTube",
+                false,
+            ),
+            "youtube" => ("https://www.youtube.com/", "YouTube", true),
+            "discord" => ("https://discord.com/app", "Discord", true),
+            "three" => ("https://threejs.org/examples/", "three.js", true),
+            _ => panic!("Unknown site"),
+        };
+        let start = Instant::now();
+        let (base, page) = crate::engine::fetch(url).unwrap();
+        let fetch = start.elapsed().as_millis();
+        let mut v = View::new(&Context::default(), &base, &page.html);
+        let mut px = v.pixels(1280, 720, 1.);
+        let first = start.elapsed().as_millis() - fetch;
+        let mut paints = 1;
+        let until = Instant::now() + Duration::from_millis(2000);
+        while Instant::now() < until {
+            if v.dirty.swap(false, Ordering::AcqRel) {
+                px = v.pixels(1280, 720, 1.);
+                paints += 1
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let varied = px.chunks_exact(4).filter(|p| *p != &px[..4]).count();
+        let mut times = vec![];
+        for _ in 0..20 {
+            let t = Instant::now();
+            v.doc.scroll_viewport_by(0., -48.);
+            std::hint::black_box(v.pixels(1280, 720, 1.));
+            times.push(t.elapsed().as_micros());
+        }
+        times.sort();
+        let title = page.title.to_lowercase().contains(&expected.to_lowercase());
+        let links = page
+            .rows
+            .iter()
+            .filter(|r| r.1.as_deref().is_some_and(|s| s.contains("/watch?v=")))
+            .count();
+        let ok = title && varied > 100 && !page.rows.is_empty() && (name != "search" || links > 0);
+        println!(
+            "METRIC {}",
+            serde_json::json!({"case":name,"video_links":links,"fetch_ms":fetch,"first_render_ms":first,"paints":paints,"forced_p95_us":times[18],"html_bytes":page.html.len(),"rows":page.rows.len(),"changed_pixels":varied,"title_ok":title,"status":if requires_js{"unsupported"}else if ok{"static-pass"}else{"failed"}})
+        );
+        assert!(ok && !requires_js, "Site acceptance incomplete");
+    }
 }

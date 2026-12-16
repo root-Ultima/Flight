@@ -5,6 +5,7 @@ use url::Url;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Default)]
 pub struct Page {
+    pub forms: Vec<crate::compat::Form>,
     pub title: String,
     pub html: String,
     pub rows: Vec<(String, Option<String>, bool)>,
@@ -44,26 +45,44 @@ pub fn address(s: &str) -> Option<String> {
     Some(u.into())
 }
 fn parse(base: &Url, html: &str) -> Page {
-    let doc = Html::parse_document(html);
+    let original = Html::parse_document(html);
+    let preview = crate::youtube::preview(base, &original);
+    let html = preview.as_deref().unwrap_or(html);
+    let mut doc = if preview.is_some() {
+        Html::parse_document(html)
+    } else {
+        original
+    };
+    let script_title = crate::compat::scripts(&mut doc, base);
+    // Reader mode cannot run scripts. Drop their payloads before the second parse.
+    let scripts = doc
+        .select(&Selector::parse("script,link[as=script],link[rel=modulepreload]").unwrap())
+        .map(|e| e.id())
+        .collect::<Vec<_>>();
+    let compact = !scripts.is_empty();
+    for id in scripts {
+        doc.tree.get_mut(id).unwrap().detach();
+    }
     let first = |s| doc.select(&Selector::parse(s).unwrap()).next();
     let mut p = Page {
+        forms: crate::compat::forms(&doc, base),
         title: first("title")
             .map(|t| t.text().collect::<String>())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| base.host_str().unwrap_or_default().into()),
         rows: vec![],
-        html: html.into(),
+        html: if compact { doc.html() } else { html.into() },
     };
+    if let Some(title) = script_title {
+        p.title = title
+    }
     let base = first("base[href]")
         .and_then(|e| base.join(e.attr("href")?).ok())
         .unwrap_or_else(|| base.clone());
     let mut last = None;
     for n in doc.root_element().descendants() {
         let Node::Text(t) = n.value() else { continue };
-        let text = t.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() {
-            continue;
-        }
+
         let mut link = None;
         let mut heading = false;
         let mut block = None;
@@ -97,6 +116,10 @@ fn parse(base: &Url, html: &str) -> Page {
         if skip {
             continue;
         }
+        let text = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
         if last == block
             && let Some(row) = p.rows.last_mut()
             && row.1 == link
@@ -117,12 +140,14 @@ fn parse(base: &Url, html: &str) -> Page {
 }
 
 pub fn fetch(s: &str) -> Result<(String, Page)> {
-    let mut r = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .new_agent()
-        .get(s)
-        .call()?;
+    static SESSION: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let agent = SESSION.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .build()
+            .new_agent()
+    });
+    let mut r = agent.get(s).call()?;
     let base = web(&r.get_uri().to_string()).ok_or("Unsupported destination")?;
     let mime = r.body().mime_type().unwrap_or("text/html");
     if mime.starts_with("image/") {
@@ -152,21 +177,6 @@ pub fn fetch(s: &str) -> Result<(String, Page)> {
     let page = parse(&base, &html);
     Ok((base.into(), page))
 }
-pub fn ask(model: &str, prompt: &str) -> Result<String> {
-    let body = serde_json::json!({"model":model,"prompt":prompt,"stream":false});
-    let mut r = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(120)))
-        .build()
-        .new_agent()
-        .post("http://127.0.0.1:11434/api/generate")
-        .header("Content-Type", "application/json")
-        .send(body.to_string())?;
-    let v: serde_json::Value =
-        serde_json::from_str(&r.body_mut().with_config().limit(1000000).read_to_string()?)?;
-    Ok(v["response"].as_str().ok_or("No model response")?.into())
-}
 #[test]
 fn links() {
     let p = parse(
@@ -174,6 +184,7 @@ fn links() {
         "<title>Hello</title><script>bad</script><h1>Hi</h1><a href='/b'>B</a><a href='javascript:bad'>C</a>",
     );
     assert_eq!(p.title, "Hello");
+    assert!(!p.html.contains("<script"));
     assert_eq!(p.rows.len(), 3);
     assert_eq!(p.rows[1].1.as_deref(), Some("https://example.org/b"));
     assert!(p.rows[2].1.is_none());
@@ -216,4 +227,28 @@ fn compatibility_baseline() {
             .any(|row| row.0.starts_with("JavaScript did not run"))
     );
     assert!(!p.rows.iter().any(|row| row.0.contains("gl.clearColor")));
+}
+
+#[test]
+fn session_cookie() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/session-test/", l.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        for i in 0..2 {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0; 4096];
+            let n = s.read(&mut buf).unwrap();
+            if i == 1 {
+                assert!(String::from_utf8_lossy(&buf[..n]).contains("flight_test=yes"))
+            }
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: flight_test=yes; Path=/session-test/; HttpOnly\r\nConnection: close\r\n\r\n<p>ok</p>").unwrap();
+        }
+    });
+    fetch(&url).unwrap();
+    fetch(&url).unwrap();
+    handle.join().unwrap()
 }

@@ -1,2 +1,5 @@
 /target
 /outputs/
+/Flight.exe
+/worker/target/
+/flight-script.exe

@@ -1,0 +1,22 @@
+name: Performance regression
+description: Report lag, excessive memory use or a slow page
+title: "[Performance] "
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: Flight commit, OS, display scale and hardware
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps and safe public URL or fixture
+      description: Remove account identifiers, tokens and private page data.
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Observed behavior, expected behavior and timing
+      description: Include repeated measurements and the previous working revision if available.

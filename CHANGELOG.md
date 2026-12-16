@@ -4,6 +4,26 @@ Versions below describe development milestones. The initial public snapshot incl
 
 ## Unreleased
 
+## 0.3.0 · 2026-12-16
+
+### Added
+
+- Headless live probes for seven web cases with per-process reports and explicit unsupported outcomes.
+- A separate Rust JavaScript worker for opt-in loopback fixtures, basic text mutations and execution limits.
+- Same-origin GET form controls and in-memory navigation cookies.
+- Public YouTube search metadata and thumbnails. Playback remains unavailable.
+- OpenAI, OpenRouter and compatible chat providers alongside Ollama. URL proposals require approval.
+- A three-platform worker verification step and dependency inventory tooling.
+
+### Changed
+
+- Closed tabs now retain history instead of full documents. Reopening a page fetches it again.
+- The renderer drops unused script payloads, coalesces resource notifications and skips unchanged scroll positions.
+
+### Known limitations
+
+No production sandbox, public JavaScript, video, WebRTC, WebGL or browser extension support. See [the compatibility lab](docs/COMPATIBILITY.md).
+
 ## 0.2.0 · 2026-12-16
 
 ### Added

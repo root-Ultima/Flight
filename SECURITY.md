@@ -1,11 +1,14 @@
-# Security
+# Security policy
 
-Flight is an experimental, single-process browser. Use only trusted test pages. Do not use it for accounts, private browsing, payments or sensitive documents.
+Flight is a developer preview. Use trusted test pages and synthetic data only. Do not use it for banking, confidential browsing, credentials or production account sessions.
 
-Pages can make additional network requests for stylesheets, images and fonts. The application does not enforce a production browser security model. Resource limits do not protect against all memory exhaustion or malicious inputs.
+## Boundaries
 
-The optional AI panel posts a user-reviewed draft to the configured local Ollama service on loopback. Treat page text and model output as untrusted. The model service determines whether requests leave the device.
+- Network requests may follow redirects and load subresources. Navigation cookies are in memory. Browser-grade isolation, origin policy enforcement and content sandboxing are incomplete.
+- Public page JavaScript is disabled. The optional **--local-scripts** flag enables a small inline-script bridge only on numeric loopback addresses. Use it only with local fixtures you control. The worker has a timeout, no provided host bindings and a cleared environment, but no OS-level sandbox.
+- GET fields are included in the resulting URL and history. Never enter secrets. Password fields and POST forms are excluded.
+- AI providers receive submitted drafts. Review the endpoint, model, URL suggestions and page text. Keep API keys out of prompts, tickets and screenshots.
 
-## Reporting a vulnerability
+## Private reporting
 
-Use the private reporting option on the repository Security tab if available. If unavailable, request a private contact channel in a public issue without including technical details. Never post credentials, personal information or a working exploit in an issue. Include the affected commit, platform, impact and a minimal safe reproduction in the private report.
+Use the repository Security tab's private reporting feature if available. Otherwise request a private contact channel in a public issue without disclosing technical details. Share the affected revision, platform, impact and a minimal safe reproduction privately.

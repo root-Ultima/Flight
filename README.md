@@ -1,59 +1,65 @@
-# Flight
+<div align="center">
+  <img src="docs/flight.svg" width="76" alt="">
+  <h1>Flight</h1>
+  <p>A standalone desktop browser experiment in Rust</p>
 
-[![Desktop builds](https://github.com/root-Ultima/Flight/actions/workflows/desktop.yml/badge.svg)](https://github.com/root-Ultima/Flight/actions/workflows/desktop.yml)
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[![Desktop](https://github.com/root-Ultima/Flight/actions/workflows/desktop.yml/badge.svg)](https://github.com/root-Ultima/Flight/actions/workflows/desktop.yml)
+![Stage](https://img.shields.io/badge/status-developer_preview-9379ef)
+![Platforms](https://img.shields.io/badge/desktop-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-4368ab)
 
-A standalone desktop browser experiment written in Rust. The project pairs a native dark interface with HTML and CSS rendering, a text reader and an optional local AI panel. It runs independently of an installed browser and starts with an empty session.
+[Build](#build-and-run) · [Compatibility](docs/COMPATIBILITY.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
+</div>
 
-![The new tab page in the Windows build](docs/new-tab.png)
+![Flight's dark desktop window with integrated tabs](docs/new-tab.png)
 
-> **Developer preview** — Use trusted test pages only. This build has no process sandbox. JavaScript, interactive forms, account sessions, extensions, WebRTC and WebGL are not supported. Discord, Three.js games and many Google applications will not work.
+Flight owns its window, networking, document layout and painting. It uses Blitz, Vello CPU and egui, with an optional Boa script worker. It runs without an installed browser or an imported browser profile. The default search engine is Google.
+
+> [!WARNING]
+> Developer preview for trusted test pages. There is no production process sandbox. Avoid real accounts, sensitive documents and payments. Modern web apps, video playback, WebRTC, WebGL and extensions are unfinished.
+
+## What works today
+
+| Area | Available | Boundary |
+| --- | --- | --- |
+| Browsing | Tabs, history, session bookmarks, HTTP and HTTPS | No profile import or sync |
+| Rendering | HTML, CSS, images, links and text view | Partial layout and event support |
+| Forms | Review and submit same-origin GET fields in Page forms | No POST, passwords or file upload |
+| Sessions | In-memory cookies on top-level requests | No persistent login guarantee |
+| JavaScript | Optional isolated worker for loopback fixtures | Small DOM bridge, public scripts off |
+| AI | Ollama, OpenAI, OpenRouter and compatible chat endpoints | User-approved URL suggestions, no unattended desktop actions |
 
 ## Build and run
 
-Install current stable Rust and a native linker. Use Visual Studio C++ Build Tools on Windows or Xcode Command Line Tools on macOS. For Linux, see the [Ubuntu dependency list](.github/workflows/desktop.yml). Linux builds enable both X11 and Wayland.
+Use current stable Rust, Python 3.10+ and a native linker. Install the Visual Studio C++ Build Tools on Windows or Xcode Command Line Tools on macOS. The [CI workflow](.github/workflows/desktop.yml) lists Ubuntu packages for X11 and Wayland.
 
 ~~~sh
-cargo run --release --locked
+git clone https://github.com/root-Ultima/Flight.git
+cd Flight
+python tools/verify.py
+python tools/notices.py
 ~~~
 
-## Explore
+On Windows open **Flight.exe** in the project root. On macOS or Linux run **./outputs/flight**. Keep the script worker alongside the executable when testing local scripts. The normal launch leaves it idle.
+
+## Keyboard shortcuts
 
 | Action | Windows and Linux | macOS |
 | --- | --- | --- |
-| Focus address bar | Ctrl+L | Command+L |
-| Open or close a tab | Ctrl+T / Ctrl+W | Command+T / Command+W |
-| Restore closed tab | Ctrl+Shift+T | Command+Shift+T |
+| Address bar | Ctrl+L | Command+L |
+| Open or close tab | Ctrl+T / Ctrl+W | Command+T / Command+W |
+| Restore tab | Ctrl+Shift+T | Command+Shift+T |
 | Reload | Ctrl+R | Command+R |
-| Save a session bookmark | Ctrl+D | Command+D |
+| Session bookmark | Ctrl+D | Command+D |
 | Next tab | Ctrl+Tab | Ctrl+Tab |
 
-Enter an HTTP or HTTPS address, or submit a query to Google. Drag tabs to reorder them. Select **Reader** for text and links. Closing the app clears the in-memory history and bookmarks.
+## Flight AI
 
-**Local AI** connects to Ollama at 127.0.0.1 on port 11434. Enter an installed model name. Type a prompt or copy up to 6,000 characters of page text into the draft. Review it before selecting **Send draft**. No model is bundled.
+Open **Flight AI** and choose a provider. Enter a model ID and a session API key when required. Ollama defaults to localhost port 11434. For OpenRouter, copy the sign-in URL and complete authorization in a trusted browser. Check the selected provider and draft before sending. See [provider setup](docs/AI.md).
 
-## How it works
+## Quality and participation
 
-| Module | Responsibility |
-| --- | --- |
-| [Application](src/main.rs) | Tab state, navigation, reader and AI controls |
-| [Window](src/shell.rs) | Tab strip, window controls and resizing |
-| [Network](src/engine.rs) | URL handling, HTTP requests, text extraction and Ollama requests |
-| [Renderer](src/view.rs) | Blitz layout, resource loading, Vello CPU rendering and link hit testing |
+- [Run the headless suite](docs/COMPATIBILITY.md) and inspect what each test measures.
+- [Report a reproducible problem](https://github.com/root-Ultima/Flight/issues/new/choose) or read the [contribution guide](CONTRIBUTING.md).
+- Review [security boundaries](SECURITY.md), [release checks](docs/RELEASING.md) and [third-party notices](THIRD_PARTY.md).
 
-## Verification
-
-~~~sh
-cargo fmt --check
-cargo test --locked --release
-cargo build --locked --release
-~~~
-
-The tests use loopback servers to serve HTML, CSS and PNG fixtures. They compare rendered pixels and check link destinations. The [compatibility probe](tests/compat.html) documents the current no-script fallback. Desktop CI builds and tests each platform. Native display behavior still needs manual verification.
-
-## Roadmap
-
-1. Isolate untrusted content and network requests. Add origin, permission and storage tests.
-2. Improve layout, scrolling, input and accessibility. Track reproducible failures against browser tests.
-3. Evaluate a JavaScript runtime and graphics backend for interactive sites. Test real-time communication and 3D workloads independently.
-4. Measure startup, memory, frame pacing and responsiveness on comparable desktop hardware.
+No project distribution license has been selected. Dependency licenses are separate.

@@ -3,7 +3,7 @@
 Start with a small, reproducible issue. For a rendering bug, reduce the problem to a local HTML document and use a synthetic image. Avoid sharing personal pages or cookies.
 
 1. Branch from main and keep each change focused.
-2. Run cargo fmt --check, cargo test --locked --release and cargo build --locked --release.
+2. Run python tools/guard.py and python tools/verify.py.
 3. Include a regression test and an Unreleased entry in CHANGELOG.md for user-visible changes.
 4. Describe the platforms actually tested. Check Windows, macOS and Linux CI before merging. Record any missing manual checks.
 
