@@ -127,7 +127,8 @@ impl Flight {
                     let on = j == self.i;
                     let body = Rect::from_min_max(a.min, a.max - vec2(30., 0.));
                     let b = u.interact(body, Id::new(("tab", j)), Sense::click_and_drag());
-                    let title = if t.busy.is_some() || t.live.as_ref().is_some_and(|l| l.loading) {
+                    let loading = t.busy.is_some() || t.live.as_ref().is_some_and(|l| l.loading);
+                    let title = if loading && t.page.title.is_empty() {
                         "Loading…"
                     } else if !t.error.is_empty() {
                         "Can't open page"
@@ -155,7 +156,35 @@ impl Flight {
                             Stroke::new(1_f32, Color32::from_gray(70)),
                         );
                     }
-                    logo(p, pos2(x + 20., 25.), 10.);
+                    if on {
+                        for (edge, sign) in [(a.left(), -1.), (a.right(), 1.)] {
+                            let center = pos2(edge + sign * 9., a.bottom() - 9.);
+                            for i in 0..12 {
+                                let arc = |step: i32| {
+                                    let theta = std::f32::consts::FRAC_PI_2 * step as f32 / 12.;
+                                    center + vec2(-sign * theta.cos(), theta.sin()) * 9.
+                                };
+                                p.add(Shape::convex_polygon(
+                                    vec![pos2(edge, a.bottom()), arc(i), arc(i + 1)],
+                                    BAR,
+                                    Stroke::NONE,
+                                ));
+                            }
+                        }
+                    }
+                    let icon = pos2(x + 20., 25.);
+                    if loading {
+                        let theta = c.input(|i| i.time as f32 * 5.);
+                        p.add(Shape::line(
+                            (0..24)
+                                .map(|k| icon + Vec2::angled(theta + k as f32 * 0.2) * 7.)
+                                .collect(),
+                            Stroke::new(2_f32, BLUE),
+                        ));
+                        c.request_repaint_after(std::time::Duration::from_millis(33));
+                    } else {
+                        logo(p, icon, 10.);
+                    }
                     let text = p.layout(
                         title.into(),
                         FontId::proportional(13.),
@@ -257,4 +286,25 @@ pub fn arrow(u: &mut Ui, enabled: bool, sign: f32) -> Response {
     p.line_segment([tip, o + vec2(0., 7.)], ink);
     p.line_segment([tip, o - vec2(0., 7.)], ink);
     b.on_hover_text(if sign < 0. { "Back" } else { "Forward" })
+}
+
+pub fn reload(u: &mut Ui) -> Response {
+    let (r, b) = u.allocate_exact_size(vec2(32., 33.), Sense::click());
+    let p = u.painter();
+    let o = r.center();
+    if b.hovered() {
+        p.circle_filled(o, 15., Color32::from_white_alpha(20));
+    }
+    let stroke = Stroke::new(1.6_f32, FG);
+    p.add(Shape::line(
+        (0..32)
+            .map(|k| o + Vec2::angled(0.26 + k as f32 * 0.17) * 7.)
+            .collect(),
+        stroke,
+    ));
+    p.add(Shape::line(
+        vec![o + vec2(0., -4.), o + vec2(6., -4.), o + vec2(6., -10.)],
+        stroke,
+    ));
+    b.on_hover_text("Reload")
 }

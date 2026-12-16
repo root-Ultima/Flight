@@ -9,7 +9,7 @@ use std::{
 
 enum Update {
     Info(Value),
-    Frame(ColorImage),
+    Frame(ColorImage, usize, usize),
     Stopped,
 }
 pub struct Live {
@@ -21,6 +21,7 @@ pub struct Live {
     active: bool,
     focused: bool,
     pointer: bool,
+    ack_pending: bool,
     scale_factor: f32,
     pub failed: bool,
     pub loading: bool,
@@ -89,6 +90,7 @@ impl Live {
         });
         let (updates, rx) = mpsc::sync_channel(32);
         let ctx = c.clone();
+
         std::thread::spawn(move || {
             loop {
                 let mut s = String::new();
@@ -106,17 +108,24 @@ impl Live {
                     if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
                         break;
                     }
+                    let y = v["y"].as_u64().unwrap_or(0);
+                    let full = v["fullHeight"].as_u64().unwrap_or(h);
+                    if full > 4096 || y > full || h > full - y {
+                        break;
+                    }
                     let mut data = vec![0; (w * h * 4) as usize];
                     if output.read_exact(&mut data).is_err() {
                         break;
                     }
-                    Update::Frame(ColorImage::from_rgba_unmultiplied(
-                        [w as usize, h as usize],
-                        &data,
-                    ))
+                    Update::Frame(
+                        ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &data),
+                        y as usize,
+                        full as usize,
+                    )
                 } else {
                     Update::Info(v)
                 };
+
                 if updates.send(update).is_err() {
                     return;
                 }
@@ -134,6 +143,7 @@ impl Live {
             active: true,
             focused: false,
             pointer: false,
+            ack_pending: false,
             scale_factor: 1.,
             failed: false,
             loading: true,
@@ -206,17 +216,32 @@ impl Live {
                         self.loading = false
                     }
                 }
-                Update::Frame(frame) => {
+                Update::Frame(frame, y, full) => {
                     if active {
-                        if let Some(t) = &mut self.texture {
+                        if frame.size[1] != full {
+                            if let Some(t) = &mut self.texture
+                                && t.size() == [frame.size[0], full]
+                            {
+                                t.set_partial([0, y], frame, TextureOptions::LINEAR);
+                            }
+                        } else if let Some(t) = &mut self.texture {
                             t.set(frame, TextureOptions::LINEAR)
                         } else {
                             self.texture =
                                 Some(c.load_texture("Flight web", frame, TextureOptions::LINEAR))
                         }
                     }
-                    self.action("ack")
+                    self.ack_pending = true
                 }
+            }
+        }
+        if self.ack_pending {
+            self.ack_pending = matches!(
+                self.tx.try_send(json!({"cmd":"ack"})),
+                Err(mpsc::TrySendError::Full(_))
+            );
+            if self.ack_pending {
+                c.request_repaint();
             }
         }
     }
@@ -225,16 +250,23 @@ impl Live {
         let scale = u
             .ctx()
             .pixels_per_point()
-            .min(1.5)
-            .min(3072. / rect.width().max(rect.height()));
+            .min(4.)
+            .min(4096. / rect.width().max(rect.height()));
         let size = (
             (rect.width() * scale).round() as u32,
             (rect.height() * scale).round() as u32,
             scale,
         );
         if self.size != size {
-            self.size = size;
-            self.send(json!({"cmd":"size","w":size.0,"h":size.1,"scale":scale}))
+            if self
+                .tx
+                .try_send(json!({"cmd":"size","w":size.0,"h":size.1,"scale":scale,"bands":true}))
+                .is_ok()
+            {
+                self.size = size;
+            } else if !self.failed {
+                u.ctx().request_repaint();
+            }
         }
         if let Some(t) = &self.texture {
             u.painter().image(

@@ -172,6 +172,7 @@ impl eframe::App for Flight {
             .frame(Frame::new().fill(BAR).inner_margin(9))
             .show(c, |u| {
                 u.horizontal(|u| {
+                    u.spacing_mut().item_spacing.x = 5.;
                     u.spacing_mut().interact_size.y = 33.;
                     u.spacing_mut().button_padding = vec2(7., 5.);
                     let go_back = c.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft));
@@ -198,10 +199,7 @@ impl eframe::App for Flight {
                             t.load(c)
                         }
                     }
-                    if u.button("⟳").on_hover_text("Reload").clicked()
-                        || key(Key::R)
-                        || c.input(|i| i.key_pressed(Key::F5))
-                    {
+                    if reload(u).clicked() || key(Key::R) || c.input(|i| i.key_pressed(Key::F5)) {
                         if let Some(l) = &t.live
                             && !l.failed
                         {
@@ -211,6 +209,9 @@ impl eframe::App for Flight {
                         }
                     }
                     u.visuals_mut().widgets.inactive.corner_radius = CornerRadius::same(16);
+                    u.visuals_mut().widgets.hovered.corner_radius = CornerRadius::same(16);
+                    u.visuals_mut().widgets.active.corner_radius = CornerRadius::same(16);
+                    u.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
                     u.visuals_mut().extreme_bg_color = BG;
                     let mut b = TextEdit::singleline(&mut t.bar)
                         .margin(Margin::symmetric(14, 8))
@@ -237,7 +238,10 @@ impl eframe::App for Flight {
                     }
                     let saved = self.marks.iter().position(|s| s == t.url());
                     if (u
-                        .button(if saved.is_some() { "Saved" } else { "Save" })
+                        .add(
+                            Button::new(if saved.is_some() { "Saved" } else { "Save" })
+                                .frame(false),
+                        )
                         .on_hover_text("Session bookmark")
                         .clicked()
                         || key(Key::D))

@@ -102,6 +102,8 @@ struct Page {
     scale: f32,
     active: bool,
     waiting: bool,
+    bands: bool,
+    previous: Vec<u8>,
     last: Instant,
 }
 struct App {
@@ -213,6 +215,8 @@ impl ApplicationHandler<Msg> for App {
             scale: 1.,
             active: true,
             waiting: false,
+            bands: false,
+            previous: Vec::new(),
             last: Instant::now(),
         });
         send(json!({"ready":true}));
@@ -253,18 +257,29 @@ impl ApplicationHandler<Msg> for App {
                     }
                     send(json!({"frame":hash}));
                 } else {
-                    let mut out = io::stdout().lock();
-                    let _ = writeln!(
-                        out,
-                        "FLIGHT {}",
-                        json!({"width":img.width(),"height":img.height()})
-                    );
-                    if out.write_all(img.as_raw()).is_err() {
-                        ev.exit();
-                        return;
+                    let stride = img.width() as usize * 4;
+                    let height = img.height();
+                    let width = img.width();
+                    let data = img.into_raw();
+                    let range = changed_rows(&p.previous, &data, stride);
+                    if !range.is_empty() {
+                        let mut out = io::stdout().lock();
+                        let header = json!({"width":width,"height":range.len(),"y":range.start,"fullHeight":height});
+                        if writeln!(out, "FLIGHT {header}")
+                            .and_then(|_| {
+                                out.write_all(&data[range.start * stride..range.end * stride])
+                            })
+                            .and_then(|_| out.flush())
+                            .is_err()
+                        {
+                            ev.exit();
+                            return;
+                        }
+                        p.waiting = true;
                     }
-                    let _ = out.flush();
-                    p.waiting = true;
+                    if p.bands && p.active {
+                        p.previous = data;
+                    }
                 }
             }
             p.surface.present();
@@ -287,12 +302,15 @@ impl Page {
             }
             "active" => {
                 self.active = v["on"] == true;
+                self.previous = Vec::new();
                 if self.active {
                     self.signals.dirty.set(true)
                 }
                 return;
             }
             "size" => {
+                self.bands = v["bands"] == true;
+                self.previous = Vec::new();
                 self.size = PhysicalSize::new(
                     n("w").clamp(1., 4096.) as u32,
                     n("h").clamp(1., 4096.) as u32,
@@ -412,4 +430,18 @@ impl Page {
         };
         self.view.notify_input_event(event);
     }
+}
+
+// Contiguous rows keep IPC to one payload even when many objects move.
+fn changed_rows(old: &[u8], new: &[u8], stride: usize) -> std::ops::Range<usize> {
+    let rows = new.len() / stride;
+    if old.len() != new.len() {
+        return 0..rows;
+    }
+    let mut pairs = old.chunks_exact(stride).zip(new.chunks_exact(stride));
+    let Some(first) = pairs.position(|(a, b)| a != b) else {
+        return 0..0;
+    };
+    let tail = pairs.rev().take_while(|(a, b)| a == b).count();
+    first..rows - tail
 }
