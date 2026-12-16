@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Playback and input
+
+- Added cross-segment seeking within retained media, bounded startup scheduling and a single recovery attempt for first-frame stalls.
+- Preserved pointer capture during multi-button drags when one button remains held.
+
 ### Appearance and responsiveness
 
 - Enabled native dark color preference for web content, with adaptive surfaces and text for light pages.

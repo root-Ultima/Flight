@@ -60,6 +60,18 @@ async function test() {
   await ended;
   assert.equal(b.updating, false);
   assert.equal(b.segments.length, count);
+  el.paused = true;
+  b.base = 0.16;
+  b.until = 0.2;
+  el.currentTime = 0.02;
+  el.dispatchEvent(new Event("canplay"));
+  assert.equal(b.base, 0);
+  assert.equal(el.currentTime, 0.02);
+  b.until = 0.04;
+  el.currentTime = 0.18;
+  el.dispatchEvent(new Event("canplay"));
+  assert.equal(b.base, 0.16);
+  assert.equal(el.currentTime, 0.18);
   const closed = once(ms, "sourceclose");
   el.src = "";
   await closed;

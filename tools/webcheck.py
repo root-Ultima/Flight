@@ -191,6 +191,10 @@ def check(item):
     )
     if os.name == "nt":
         env["PATH"] = str(binary.parent / "bin") + os.pathsep + env["PATH"]
+    # Only the child renderer inherits this sink policy.
+    sinks = ("wasapisink", "wasapi2sink", "directsoundsink", "osxaudiosink",
+             "pulsesink", "alsasink", "pipewiresink", "jackaudiosink", "oss4sink", "osssink")
+    env["GST_PLUGIN_FEATURE_RANK"] = ",".join(name + ":NONE" for name in sinks)
     started = time.monotonic()
     p = subprocess.Popen(
         [str(binary), url, "--probe"],

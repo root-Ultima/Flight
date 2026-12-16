@@ -75,7 +75,7 @@ function launch(url) {
 }
 async function run() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--mute-audio"] });
   const results = {};
   try {
     for (const [name, url] of Object.entries({

@@ -328,7 +328,13 @@
           return track.base + nativeClock.get.call(this);
         },
         set(t) {
-          nativeClock.set.call(this, Math.max(0, t - track.base));
+          const target = Number(t);
+          if (!Number.isFinite(target)) throw new TypeError("Invalid media time");
+          if (track.el === source.element) {
+            for (const other of source.sourceBuffers)
+              if (other !== track) other.seek(target);
+          }
+          track.seek(target);
         },
       });
 
@@ -374,6 +380,20 @@
             this.flush();
         }),
       );
+      // Recover one stalled first frame without overriding a user pause.
+      this.watchStart = () => {
+        clearTimeout(this.startTimer);
+        if (this.retried || this.el !== source.element || this.el.currentTime >= 0.1) return;
+        const generation = this.epoch;
+        this.startTimer = setTimeout(() => {
+          const el = this.el;
+          if (generation !== this.epoch || el.paused || el.ended || el.seeking ||
+              el.currentTime >= 0.1 || this.updating || !this.segments.length) return;
+          this.retried = true;
+          this.flush(this.segments[0], this.segments[0].start);
+        }, 3000);
+      };
+      this.el.addEventListener("playing", this.watchStart);
       this.size = 0;
       this.retained = 0;
       this.timestampOffset = 0;
@@ -386,7 +406,21 @@
         ? ranges(this.times.map((r) => r.slice()))
         : this.el.buffered;
     }
+    seek(target) {
+      if (target < this.base || target >= this.until) {
+        const segment = this.segments.find(s => s.start <= target && target < s.end);
+        if (segment) {
+          if (this.updating) this.pendingSeek = target;
+          else this.flush(segment, target);
+          return;
+        }
+      }
+      this.pendingSeek = undefined;
+      nativeClock.set.call(this.el, Math.max(0, target - this.base));
+    }
     dispose() {
+      clearTimeout(this.startTimer);
+      this.el.removeEventListener("playing", this.watchStart);
       clearTimeout(this.timer);
       clearTimeout(this.updateTask);
       this.el.removeEventListener("timeupdate", this.tick);
@@ -493,21 +527,30 @@
         this.updating = false;
         evt(this, "update");
         evt(this, "updateend");
-        clearTimeout(this.timer);
+        if (this.pendingSeek !== undefined) {
+          const target = this.pendingSeek;
+          this.pendingSeek = undefined;
+          this.seek(target);
+        }
+        // A continuous stream of appends must not postpone startup forever.
+        if (this.timer != null) return;
         if (
           !this.latest ||
           !this.until ||
           this.el.ended ||
           (this.el.currentTime < 0.1 && this.el.readyState < 2)
         )
-          this.timer = setTimeout(() => this.flush(), this.latest ? 400 : 350);
+          this.timer = setTimeout(() => {
+            this.timer = null;
+            this.flush();
+          }, this.latest ? 400 : 250);
       }, 0));
     }
-    flush() {
+    flush(selected, target) {
       if (
         this.updating ||
         !this.chunks.length ||
-        (this.latest === this.size &&
+        (!selected && this.latest === this.size &&
           !(this.published < this.segments.at(-1)?.last))
       )
         return;
@@ -515,15 +558,15 @@
       this.latest = this.size;
       stats.flushed++;
       const el = this.el;
-      const position = el.currentTime;
+      const position = target ?? el.currentTime;
       const resume = !el.paused || el.ended || this.pendingResume;
       this.pendingResume = resume;
       const generation = (this.epoch = (this.epoch || 0) + 1);
-      const next =
+      const next = selected || (
         position > 0.1 &&
         this.segments.find(
           (s) => s.first >= this.published && Math.abs(s.start - position) < 1,
-        );
+        ));
       const stop =
         next &&
         this.segments.find(
@@ -553,9 +596,9 @@
               })
               .catch(() => {});
           };
-          if (!parts && position > 0.1) {
+          if ((!parts && position > 0.1) || (selected && position > this.base)) {
             el.addEventListener("seeked", restore, { once: true });
-            el.currentTime = position;
+            nativeClock.set.call(el, Math.max(0, position - this.base));
           }
           restore();
         },

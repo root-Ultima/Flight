@@ -21,7 +21,7 @@ pub struct Live {
     size: (u32, u32, f32),
     active: bool,
     focused: bool,
-    pointer: bool,
+    pointer: u8,
     inside: bool,
     held: std::collections::HashMap<Key, (String, String)>,
     icon: CursorIcon,
@@ -238,7 +238,7 @@ impl Live {
             size: (0, 0, 0.),
             active: true,
             focused: false,
-            pointer: false,
+            pointer: 0,
             inside: false,
             held: Default::default(),
             icon: CursorIcon::Default,
@@ -305,7 +305,7 @@ impl Live {
         }
         if !active {
             self.focused = false;
-            self.pointer = false;
+            self.pointer = 0;
         }
         if self.active != active {
             if !active {
@@ -467,10 +467,10 @@ impl Live {
             {
                 self.dialog = None;
             }
-            self.pointer = false;
+            self.pointer = 0;
             return;
         }
-        let over = r.hovered() || self.pointer;
+        let over = r.hovered() || self.pointer != 0;
         if over {
             let icon = if self.icon == CursorIcon::Default && !self.link.is_empty() {
                 CursorIcon::PointingHand
@@ -520,14 +520,14 @@ impl Live {
             self.inside = true
         }
         while let Some(e) = events.next() {
-            if !self.pointer
+            if self.pointer == 0
                 && matches!(e, Event::PointerMoved(_))
                 && matches!(events.peek(), Some(Event::PointerMoved(_)))
             {
                 continue;
             }
             match e {
-                Event::PointerMoved(p) if (over && rect.contains(p)) || self.pointer => {
+                Event::PointerMoved(p) if (over && rect.contains(p)) || self.pointer != 0 => {
                     let p = local(p);
                     self.send(json!({"cmd":"move","x":p.x,"y":p.y}));
                 }
@@ -550,7 +550,7 @@ impl Live {
                         }
                         if (button == PointerButton::Middle
                             || (modifiers.command && button == PointerButton::Primary))
-                            && !self.pointer
+                            && self.pointer == 0
                             && let Some(url) = web(&self.link)
                         {
                             if pressed {
@@ -566,8 +566,13 @@ impl Live {
                         }
                         self.send(json!({"cmd":"focus","on":self.focused}));
                     }
-                    if rect.contains(pos) || self.pointer {
-                        self.pointer = pressed;
+                    if rect.contains(pos) || self.pointer != 0 {
+                        let mask = 1u8 << (button as u8);
+                        if pressed {
+                            self.pointer |= mask;
+                        } else {
+                            self.pointer &= !mask;
+                        }
                         let p = local(pos);
                         self.send(json!({"cmd":"button","down":pressed,"middle":button==PointerButton::Middle,"right":button==PointerButton::Secondary,"x":p.x,"y":p.y}));
                     }
