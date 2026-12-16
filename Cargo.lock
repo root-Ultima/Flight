@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "flight"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -1249,6 +1249,7 @@ dependencies = [
  "sha2",
  "ureq",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

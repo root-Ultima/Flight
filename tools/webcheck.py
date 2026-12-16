@@ -13,11 +13,59 @@ binary = Path(
 ).resolve()
 
 
+long_video = "--sustained" in sys.argv
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_POST(self):
+        if (
+            self.path not in ("/begin", "/logout")
+            or self.headers.get("Content-Length") != "9"
+            or self.rfile.read(9) != b"synthetic"
+        ):
+            self.send_error(400)
+            return
+        self.send_response(200)
+        cookie = "fixture=active" if self.path == "/begin" else "fixture=; Max-Age=0"
+        self.send_header("Set-Cookie", cookie + "; Path=/; HttpOnly; SameSite=Strict")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
     def do_GET(self):
+        if self.path in ("/session", "/isolated"):
+            active = "fixture=active" in self.headers.get("Cookie", "")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.path == "/isolated":
+                state = "shared" if active else "isolated"
+                self.wfile.write(
+                    f'<!doctype html><div id="flight-result">{state}</div>'.encode()
+                )
+                return
+            self.wfile.write(
+                b"""<!doctype html><div id="flight-result">pending</div><script>
+            (async()=>{
+              const result=document.getElementById('flight-result');
+              const active=ACTIVE;
+              const step=sessionStorage.getItem("step");
+              if(document.cookie.includes('fixture='))return result.textContent='HttpOnly exposed';
+              if(!step && !active){
+                await fetch('/begin',{method:'POST',body:'synthetic'});
+                sessionStorage.setItem('step','reload');location.reload();
+              }else if(step==='reload' && active){
+                sessionStorage.setItem('step','signed');result.textContent='signed in';
+              }else if(step==='signed' && active){
+                await fetch('/logout',{method:'POST',body:'synthetic'});
+                sessionStorage.setItem('step','logout');location.reload();
+              }else result.textContent=step==='logout'&&!active?'session cleared':'unexpected state';
+            })()</script>""".replace(b"ACTIVE", b"true" if active else b"false")
+            )
+            return
         if self.path.startswith("/clip.webm"):
             data = (root / "target/clip.webm").read_bytes()
             mime = "video/webm"
@@ -46,6 +94,27 @@ result.textContent="script "+(7*6);
                   b.appendBuffer(bytes.slice(0,6000))
                 });
                 v.src=URL.createObjectURL(source);
+                </script>"""
+            if self.path == "/controls":
+                data += b"""<video autoplay muted loop src="/clip.webm"></video>
+                <script>
+                const media=document.querySelector("video");
+                let phase="start";
+                media.addEventListener("timeupdate",()=>{
+                  if(phase==="start"&&media.currentTime>.15){
+                    phase="hold";media.pause();
+                    setTimeout(async()=>{
+                      if(!media.paused)return;
+                      const t=media.currentTime;
+                      await new Promise(resolve=>setTimeout(resolve,450));
+                      if(!media.paused||Math.abs(media.currentTime-t)>.1)return;
+                      phase="resume";await media.play();
+                      result.textContent="resuming";
+                    },220)
+                  }else if(phase==="resume"&&!media.paused&&result.textContent==="resuming"){
+                    phase="done";result.textContent="resumed";
+                  }
+                });
                 </script>"""
             if self.path == "/movie":
                 data += b'<video autoplay muted loop src="/clip.webm"></video>'
@@ -98,9 +167,14 @@ def check(item):
     frames = set()
     logs = []
     last_probe = 0
+    high = 0.0
+    last_advance = None
+    native_last = 0
+    decoded = 0
     try:
         while (
-            time.monotonic() - started < (42 if name == "youtube" else 24)
+            time.monotonic() - started
+            < ((90 if long_video else 42) if name == "youtube" else 24)
             and p.poll() is None
         ):
             if time.monotonic() - last_probe > 0.65:
@@ -137,7 +211,23 @@ def check(item):
                     send("graphics")
                     measured = True
                 continue
-            if name == "input":
+            if name == "controls":
+                report["ok"] = (
+                    sample.get("fixture") == "resumed"
+                    and sample.get("videoWidth", 0) > 0
+                    and len(frames) >= 3
+                )
+            elif name == "isolated":
+                report["ok"] = sample.get("fixture") == "isolated"
+            elif name == "session":
+                if sample.get("fixture") == "signed in" and "isolated" not in report:
+                    other = check(("isolated", url.rsplit("/", 1)[0] + "/isolated"))
+                    report["isolated"] = other["ok"]
+                    send("reload")
+                report["ok"] = sample.get(
+                    "fixture"
+                ) == "session cleared" and report.get("isolated", False)
+            elif name == "input":
                 if not typed and sample.get("fixture") == "script 42":
                     typed = True
                     send("move", x=22, y=22)
@@ -159,7 +249,8 @@ def check(item):
                     for down in (True, False):
                         send("button", x=x, y=y, down=down)
                 report["ok"] = (
-                    (sample.get("video") or 0) > (10 if name == "youtube" else 0.25)
+                    (sample.get("video") or 0)
+                    > ((50 if long_video else 10) if name == "youtube" else 0.25)
                     and sample.get("videoWidth", 0) > 0
                     and len(frames) >= 3
                 )
@@ -174,9 +265,37 @@ def check(item):
                     sample.get("body", 0) > 80 and sample.get("links", 0) > 0
                 )
             if name == "youtube":
-                report["progress"] = report.get("progress", []) + [
-                    round(sample.get("video") or 0, 2)
-                ]
+                t = time.monotonic() - started
+                value = sample.get("video") or 0
+                report.setdefault("progress", []).append(round(value, 2))
+                native = sample.get("nativeTime") or 0
+                if (
+                    sample.get("videoWidth", 0) > 0
+                    and not sample.get("seeking")
+                    and not sample.get("paused")
+                ):
+                    decoded += max(0, min(native - native_last, 1.5))
+                native_last = native
+                report["native_progress_s"] = round(decoded, 2)
+                if value > 0.25:
+                    report.setdefault("playback_s", round(t, 2))
+                if last_advance is not None:
+                    report["max_gap_s"] = max(
+                        report.get("max_gap_s", 0), round(t - last_advance, 2)
+                    )
+                if value > max(0.25, high + 0.05):
+                    last_advance = t
+                    high = value
+                elif value < high - 1:
+                    report["clock_regressed"] = True
+                if long_video:
+                    report["ok"] = (
+                        report["ok"]
+                        and decoded > 45
+                        and report.get("max_gap_s", 0) < 3
+                        and not report.get("clock_regressed")
+                        and not sample.get("mediaError")
+                    )
             if report["ok"]:
                 break
     except (OSError, BrokenPipeError):
@@ -211,6 +330,7 @@ if __name__ == "__main__":
     local = "http://127.0.0.1:" + str(server.server_port)
     sites = {
         "input": local,
+        "session": local + "/session",
         "graphics": local,
         "example": "https://example.com/",
         "wikipedia": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
@@ -226,6 +346,7 @@ if __name__ == "__main__":
         "youtube": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
     }
     if (root / "target/clip.webm").exists():
+        sites["controls"] = local + "/controls"
         sites["video"] = local + "/movie"
         sites["append"] = local + "/append"
     with cf.ThreadPoolExecutor(max_workers=2) as pool:
@@ -237,14 +358,21 @@ if __name__ == "__main__":
                     for k in (
                         list(sites)
                         if "--all" in sys.argv
-                        else (sys.argv[1:] or ["youtube", "discord", "three"])
+                        else (
+                            [k for k in sys.argv[1:] if k != "--sustained"]
+                            or (
+                                ["youtube"]
+                                if long_video
+                                else ["youtube", "discord", "three"]
+                            )
+                        )
                     )
                 ],
             )
         )
     server.shutdown()
     (root / "outputs").mkdir(exist_ok=True)
-    (root / "outputs/engine.json").write_text(
-        json.dumps(results, indent=2), encoding="utf8"
-    )
+    (
+        root / ("outputs/sustained.json" if long_video else "outputs/engine.json")
+    ).write_text(json.dumps(results, indent=2), encoding="utf8")
     sys.exit(int(any(not r["ok"] for r in results)))

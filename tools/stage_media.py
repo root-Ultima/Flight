@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-import shutil
+from stage_copy import install
 import re
 
 sdk = Path(sys.argv[1])
@@ -18,7 +18,7 @@ def copy(src):
         and dst.stat().st_mtime_ns == src.stat().st_mtime_ns
     ):
         return
-    shutil.copy2(src, dst)
+    install(src, dst)
     for dep in set(
         re.findall(rb"[a-zA-Z0-9_.+-]{2,90}\.dll\x00", src.read_bytes(), re.I)
     ):

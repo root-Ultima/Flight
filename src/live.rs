@@ -39,10 +39,14 @@ pub struct Live {
 }
 // An unopened tab can close before the process starts. Owning the child in the
 // channel message guarantees it is also stopped if the receiver disappears.
-struct Renderer(Option<Child>);
+struct Renderer {
+    process: Option<Child>,
+    #[cfg(windows)]
+    _job: std::os::windows::io::OwnedHandle,
+}
 impl Drop for Renderer {
     fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
+        if let Some(mut child) = self.process.take() {
             let _ = child.kill();
             std::thread::spawn(move || {
                 let _ = child.wait();
@@ -75,16 +79,48 @@ impl Live {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        for (key, _) in std::env::vars_os() {
-            let name = key.to_string_lossy().to_uppercase();
-            if name.contains("TOKEN")
-                || name.contains("SECRET")
-                || name.contains("PASSWORD")
-                || name.contains("API_KEY")
-            {
-                cmd.env_remove(key);
+        cmd.env_clear();
+        for key in [
+            "PATH",
+            "SystemRoot",
+            "WINDIR",
+            "USERPROFILE",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "PROGRAMDATA",
+            "PROGRAMFILES",
+            "TEMP",
+            "TMP",
+            "TMPDIR",
+            "HOME",
+            "LANG",
+            "LC_ALL",
+            "LC_CTYPE",
+            "TZ",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XAUTHORITY",
+            "XDG_RUNTIME_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_DIRS",
+            "XDG_CACHE_HOME",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "PULSE_SERVER",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "FONTCONFIG_PATH",
+            "FONTCONFIG_FILE",
+            "GST_PLUGIN_SYSTEM_PATH_1_0",
+            "GST_PLUGIN_PATH_1_0",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
             }
         }
+        #[cfg(windows)]
+        cmd.arg("--managed");
         if dir.join("bin").is_dir() {
             let path = std::env::var_os("PATH").unwrap_or_default();
             cmd.env(
@@ -106,9 +142,24 @@ impl Live {
                 return;
             };
             let mut input = child.stdin.take().expect("piped renderer input");
+            #[cfg(windows)]
+            let job = match crate::job::attach(&child) {
+                Ok(job) if writeln!(input, "start").is_ok() => job,
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = updates.send(Update::Stopped);
+                    ctx.request_repaint();
+                    return;
+                }
+            };
             let mut output = BufReader::new(child.stdout.take().expect("piped renderer output"));
             if updates
-                .send(Update::Started(Renderer(Some(child))))
+                .send(Update::Started(Renderer {
+                    process: Some(child),
+                    #[cfg(windows)]
+                    _job: job,
+                }))
                 .is_err()
             {
                 return;
@@ -410,7 +461,7 @@ impl Live {
                 u.ctx(),
                 self.child
                     .as_ref()
-                    .and_then(|r| r.0.as_ref())
+                    .and_then(|r| r.process.as_ref())
                     .map_or(0, Child::id),
             ) && self.tx.try_send(reply).is_ok()
             {

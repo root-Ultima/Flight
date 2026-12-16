@@ -2,6 +2,8 @@
 mod ai;
 mod compat;
 mod engine;
+#[cfg(windows)]
+mod job;
 mod live;
 mod widgets;
 mod youtube;

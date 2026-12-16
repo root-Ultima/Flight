@@ -1,30 +1,35 @@
-# Next iteration · reliability before expansion
+# Flight development plan
 
-## 1. Reproduce failures
+Use the standalone Servo renderer and Rust desktop on all platforms. Never import a personal profile. Chrome is an optional external reference. Keep the default live loop to YouTube, Discord and Three.js. Run targeted local tests for each change.
 
-Run the deterministic suite on all three platforms for every change. Reproduce site failures with the opt-in public probe, save the report and reduce each issue to a synthetic page. Track network failures separately from rendering failures. Never treat an HTTP response or title alone as application success.
+## 1. Diagnose stalls and broken interactions
 
-## 2. Measure responsiveness and memory
+| Work | Completion criteria |
+| --- | --- |
+| Media startup and continuity | Time playback from launch, track stalls and regressions in the clock, check at least 50 seconds. Then validate pause, resume, seeking and audio sync with local media. |
+| Forms and sessions | Exercise a synthetic POST, HttpOnly cookie, reload, logout and a second isolated renderer. Never use a personal account in automation. |
+| Graphics | Check GPU pixels after resizing, canvas patches, hidden tabs and high DPI. Compare static pages, interactive states and animations separately. |
+| Responsiveness | Record cold and warm startup, input-to-frame latency and transfer volume. Keep the old implementation when an experiment adds work without measurable benefit. |
 
-Instrument input-to-present latency at native scale, long frames, CPU time, active worker count and process memory. Test cold and warm starts, 30 seconds of scrolling, 20 tabs, then closing 19. Compare five runs on the same hardware and fixtures. Investigate a median peak-memory increase above 10% or p95 frame time above 16.7 ms on the reference machine. These are targets, not measured guarantees.
+## 2. Remove remaining engine bottlenecks
 
-Measure the new per-tab rendering process and single outstanding frame under load. Reuse buffers, avoid uploads of unchanged pixels, cancel abandoned navigation and suspend inactive tabs. Verify links and scrolling after each change. Add decoded-image and aggregate resource limits before increasing page budgets.
+1. Replace finite media snapshots with incremental demux and bounded segment eviction. Track byte ranges against timestamps and separate audio and video clocks. Verify 30 minutes of licensed content, random seeking, throttled delivery and switching resolution. Include retained bytes and decoder errors.
+2. Measure GPU readback separately from frame upload. Prototype shared textures on each platform, with a tested CPU path. Compare five runs of 30 seconds of scrolling, video and WebGL. Require matching pixels, lower p95 latency and no increase in idle activity.
+3. Keep browser input responsive while a renderer launches. Measure process count, private memory and time to useful content with 1, 5 and 20 tabs. Test a stalled renderer and reclaim resources after closing 19 tabs.
+4. Test held keys, IME, drag selection, keyboard navigation, accessibility, file controls, clipboard and fullscreen. Require that page content cannot obscure permission prompts or browser identity.
 
-## 3. Establish isolation
+## 3. Protect sessions before enabling persistence
 
-Separate untrusted page work from the UI, broker network requests by origin and implement OS-level restrictions on filesystem, process creation, memory and networking. Validate worker termination, cancellation, redirects, cross-origin cookies, storage isolation, CSP and permission revocation. Live JavaScript is enabled in the preview. Treat sandboxing as a prerequisite for general use.
+1. Minimize inherited process state and contain renderer descendants. Test cleanup, crashes and renderer restart. A process boundary alone does not prevent filesystem or network access.
+2. Add an OS sandbox per target with brokered network, storage, file selection and device permissions. Verify denied access outside the profile, navigation between origins, cross-site cookies, permission revocation and recovery.
+3. Design an encrypted, opt-in Flight profile with separate private browsing. Test same-profile and separate-profile tabs, expiration, sign-out and clear-site-data. Keep real credentials out of development builds until the sandbox and session tests pass.
+4. Verify WebSocket reconnects and WebRTC with local peers and synthetic tracks. Validate authenticated chat and calls only with consent and dedicated test accounts.
 
-## 4. Extend web compatibility
+## 4. Broaden compatibility and release coverage
 
-| Priority | Deliverable | Exit test |
-| --- | --- | --- |
-| P0 | Script scheduling, DOM mutations, events, fetch and modules | Run selected Web Platform Tests with explicit pass and failure counts |
-| P0 | Native form focus, input, POST and partitioned storage | Synthetic account flow survives reload and clears on logout |
-| P1 | Video pipeline, audio clock, streaming and controls | Play, pause, seek and resume a licensed sample, then verify YouTube playback separately |
-| P1 | GPU rendering and WebGL 2 | Render a Three.js scene, check pixels, resize and recover a lost context |
-| P1 | WebSocket, WebRTC and media permissions | Two local peers transfer data and audio, then a consented Discord test call |
-| P2 | Permission-scoped extensions and AI actions | Deny unauthorized origins, test revocation and require confirmation before side effects |
+- Maintain a versioned Web Platform Tests subset covering HTML, CSS, SVG, forms, storage, media and WebGL. Report unsupported cases separately from network failures.
+- Review matched screenshots and interactions on Windows, macOS and Linux. Track dynamic regions separately. Include at least one integrated and one discrete GPU where available.
+- Gate extensions and AI actions on origin permissions, scoped tools, explicit approval for side effects and revocation. Keep API keys outside renderers.
+- Follow the [release checklist](RELEASING.md) before distributing binaries. Record remaining failures in the [compatibility guide](COMPATIBILITY.md).
 
-## 5. Ship only verified changes
-
-For every failed case, record the reduced fixture, root cause, fix and rerun. Publish the unresolved list alongside the passing results. Review platform builds, distribution rights, upstream notices, signing and recovery before a public binary release.
+Success is measured per workflow. A passing sign-in screen cannot establish chat or calling support, and a changing canvas cannot establish game compatibility.

@@ -1,6 +1,6 @@
 import json
 import pathlib
-import shutil
+from stage_copy import install
 import subprocess
 import sys
 
@@ -20,22 +20,22 @@ def main():
         run("cargo", "build", *options, "--release", "--locked")
     script = "flight-script" + suffix
     release = root / "target/release"
-    shutil.copy2(root / "worker/target/release" / script, release / script)
+    install(root / "worker/target/release" / script, release / script)
     data = subprocess.check_output(["cargo", "test", "--locked", "--release", "--no-run",
                                     "--message-format=json"], cwd=root, text=True)
     tests = next(pathlib.Path(x["executable"]) for x in map(json.loads, data.splitlines())
                  if x.get("executable") and x["profile"]["test"] and x["target"]["name"] == "flight")
-    shutil.copy2(release / script, tests.parent / script)
+    install(release / script, tests.parent / script)
     run(str(tests), "--ignored", "--exact", "compat::real_script")
     out = root / "outputs"
     out.mkdir(exist_ok=True)
     for name in ["flight" + suffix, script]:
-        shutil.copy2(release / name, out / ("Flight.exe" if name == "flight.exe" else name))
+        install(release / name, out / ("Flight.exe" if name == "flight.exe" else name))
     if sys.platform == "win32":
         for name in ("Flight.exe", script):
             dest = root / name
             if not dest.exists() or not dest.samefile(out / name):
-                shutil.copy2(out / name, dest)
+                install(out / name, dest)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 [package]
 name = "flight"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 
 [dependencies]
@@ -26,3 +26,6 @@ getrandom = "0.3"
 [profile.release]
 lto = 'thin'
 strip = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61.2",features=["Win32_Foundation","Win32_System_JobObjects","Win32_System_Threading","Win32_Security"]}

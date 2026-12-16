@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+from stage_copy import install
 import subprocess
 import sys
 
@@ -53,8 +54,8 @@ if windows:
         libs = list((release / "build").glob("mozangle*/**/" + dll))
         if not libs:
             sys.exit("Missing " + dll)
-        shutil.copy2(max(libs, key=lambda f: f.stat().st_mtime), web / dll)
+        install(max(libs, key=lambda f: f.stat().st_mtime), web / dll)
 else:
-    shutil.copy2(engine, web / engine.name)
+    install(engine, web / engine.name)
 shutil.copytree(web, root / "outputs/web", dirs_exist_ok=True)
 print("Installed", web / engine.name)

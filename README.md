@@ -22,7 +22,7 @@ Flight is a standalone Rust desktop browser built around [Servo](https://servo.o
 | Windows preview | Verified behavior | Remaining work |
 | --- | --- | --- |
 | Live pages | JavaScript, links, form input, cookies and navigation | Persistent profiles, permissions and isolation |
-| YouTube | Video clock passed 10 seconds with decoded dimensions | Sustained playback, audio sync, seeking and protected content |
+| YouTube | Segmented WebM and MP4 playback starts on supported streams | Sustained playback, audio sync, seeking and protected content |
 | Discord | The app reached its sign-in form | Authenticated chat, WebRTC and calls |
 | Three.js | Animated cube and separate WebGL 2 pixel check | More games, GPU drivers and context recovery |
 

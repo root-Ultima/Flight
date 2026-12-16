@@ -33,6 +33,12 @@ The renderer compares frames in two stages. It first excludes unchanged rows, th
 
 Read the [responsiveness review](RESPONSIVENESS.md) for measurement scope and remaining work.
 
+## Segmented media
+
+The adapter indexes [WebM clusters](https://www.w3.org/TR/mse-byte-stream-format-webm/) and [fragmented MP4](https://www.w3.org/TR/mse-byte-stream-format-isobmff/) decode times. It exposes ranges for recognized segments and hands bounded batches to the native player through blob URLs. When a new batch starts, the parser adjusts the timestamps relative to that batch. The media element reports the native clock plus the batch start. The sustained probe records the underlying clock separately.
+
+The adapter implements a subset of [Media Source Extensions](https://www.w3.org/TR/media-source-2/). It does not provide a full demultiplexer, seamless switching, arbitrary removal or reliable backwards seeking across evicted data. Native incremental decoding remains a roadmap item.
+
 ## Static reader
 
 A shared agent keeps top-level cookies in memory. Resources use a separate agent per rendered document, four workers, a request cap and a per-response byte limit. Layout, painting and texture uploads still run on the UI thread.

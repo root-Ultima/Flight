@@ -1,5 +1,18 @@
 # Flight changelog
 
+## 0.4.3 · 2026-12-16
+
+### Streaming media
+
+- Added container-aware buffering for WebM clusters and fragmented MP4 tracks. The player can now distinguish the media timeline from the portion available to decode.
+- Improved playback across segment boundaries. Flight reassembles fragmented clusters, discards duplicate segments and rebases timestamps for successive decoder batches.
+- Audio and video share a 48 MiB compressed data budget per media source. Flight reclaims older segments and releases playback resources when a source is replaced.
+- Fixed recursive cancellation callbacks that could cause repeated player restarts. Long playback, seeking and audio synchronization remain experimental.
+
+### Tab lifecycle
+
+- The desktop now passes a limited set of environment variables to each web process. On Windows, closing a tab also closes its process group, including child processes that remain in the group.
+
 ## 0.4.2 · 2026-12-16
 
 ### Input and navigation

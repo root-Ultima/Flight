@@ -6,7 +6,10 @@ Build the web process first using the [setup instructions](../README.md#build-an
 | --- | --- |
 | `python tools/webcheck.py` | Three public cases, up to two processes at once |
 | `python tools/webcheck.py youtube` | Reproduce one failing case |
-| `python tools/webcheck.py input graphics` | Local scripted form and cookie test, WebGL 2 pixel readback |
+| `python tools/webcheck.py --sustained` | Public YouTube continuity check with a separate report |
+| `python tools/webcheck.py session graphics input` | Synthetic POST and logout, isolated renderer, shader drawing after resize and scripted form input |
+| `node tools/mediacheck.cjs` | Offline split and combined clusters, duplicate detection, cancellation and detachment |
+| `python tools/webcheck.py video controls append` | Optional local WebM playback, pause and resume and appended media. Requires a synthetic VP8 clip at `target/clip.webm`. |
 | `python tools/interaction.py` | Local startup, 24 key-to-frame samples, link status, cursors, dropdown and prompt |
 | `cargo test --release --locked live::desktop_cursor_feedback -- --ignored --exact` | Real staged renderer and desktop cursor output in an egui test window |
 | `python tools/framecheck.py` | Desktop transport, pixel colors, click navigation, resize and history |
@@ -20,7 +23,9 @@ The live runner writes `outputs/engine.json` and exits with a nonzero status if 
 - **Discord** requires a Discord title and at least two inputs. The test enters no credentials and performs no account actions.
 - **Three.js** requires a canvas and at least three distinct page frames on the cube demo. Run the local graphics test to verify framebuffer output separately.
 
-The experimental MediaSource adapter allows two buffers of up to 24 MiB each. Long playback can stall. Cache storage is document-local. Site rendering alone cannot establish session persistence, accessibility or complete standards compliance.
+The sustained check writes `outputs/sustained.json`. It requires more than 50 seconds on the media timeline, over 45 seconds of positive native clock movement sampled while playing, no observed reversal over one second and less than three seconds between advancing samples. It cannot detect every dropped frame, short interruption or audio defect. The reference stream and its encoding may vary.
+
+The experimental MediaSource adapter shares 48 MiB of retained compressed chunks across up to two buffers. Temporary assembly, blobs and decoded frames use additional memory. Long playback can stall. Cache storage is document-local. Site rendering alone cannot establish session persistence, accessibility or complete standards compliance.
 
 ## Regression procedure
 

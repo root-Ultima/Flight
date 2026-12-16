@@ -5,3 +5,4 @@
 /flight-script.exe
 /engine/target/
 /web/
+__pycache__/

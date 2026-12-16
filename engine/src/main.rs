@@ -128,6 +128,14 @@ fn main() {
     if !matches!(url.scheme(), "http" | "https") {
         return;
     }
+    // Wait for the desktop to attach our lifetime job before starting Servo.
+    #[cfg(windows)]
+    if std::env::args().nth(2).as_deref() == Some("--managed") {
+        let mut signal = String::new();
+        if io::stdin().read_line(&mut signal).is_err() || signal.trim() != "start" {
+            return;
+        }
+    }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let ev = EventLoop::<Msg>::with_user_event().build().unwrap();
     let tx = ev.create_proxy();
