@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Flight compatibility probes</title>
+<h1>Compatibility probes</h1>
+<p id="state">JavaScript did not run. Interactive apps cannot start.</p>
+<pre id="log"></pre>
+<script>
+document.querySelector('#state').textContent='JavaScript started. API presence alone does not establish app compatibility.';
+const report=(k,v)=>document.querySelector('#log').textContent+=k+' '+(v?'PASS':'MISSING')+'\n';
+for(const k of ['WebSocket','RTCPeerConnection','AudioContext','WebAssembly','Worker','IndexedDB','requestAnimationFrame'])report(k,(k==='IndexedDB'?'indexedDB':k) in globalThis);
+report('Media capture interface',navigator.mediaDevices?.getUserMedia);
+report('WebGPU interface',navigator.gpu);
+const gl=document.createElement('canvas').getContext('webgl2');
+if(gl){
+ gl.clearColor(1,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+ const p=new Uint8Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,p);
+ report('WebGL 2 pixel readback',p.join()==='255,0,0,255');
+}else report('WebGL 2 context',false);
+</script>

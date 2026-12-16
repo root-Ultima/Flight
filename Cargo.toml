@@ -1,0 +1,24 @@
+[package]
+name = "flight"
+version = "0.2.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts","x11","wayland"] }
+scraper = "0.23"
+serde_json = "1.0.157"
+ureq = "3"
+url = "2.5.9"
+
+blitz-dom = {version="=0.3.0-beta.7",default-features=false,features=["woff","system-fonts","floats"]}
+blitz-html = "=0.3.0-beta.7"
+blitz-traits = "=0.3.0-beta.7"
+blitz-paint = "=0.3.0-beta.7"
+anyrender = "0.16"
+anyrender_vello_cpu = "0.20"
+data-url = "0.3"
+image = {version="0.25",default-features=false,features=["webp","jpeg","gif","png","bmp","ico"]}
+
+[profile.release]
+lto = 'thin'
+strip = true

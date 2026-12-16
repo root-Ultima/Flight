@@ -1,0 +1,368 @@
+#![windows_subsystem = "windows"]
+mod engine;
+mod shell;
+mod view;
+use eframe::egui::*;
+use engine::*;
+use shell::*;
+use std::sync::mpsc::{Receiver, channel};
+fn task<T: Send + 'static>(
+    c: &Context,
+    f: impl FnOnce() -> engine::Result<T> + Send + 'static,
+) -> Receiver<std::result::Result<T, String>> {
+    let (tx, rx) = channel();
+    let c = c.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(f().map_err(|e| e.to_string()));
+        c.request_repaint();
+    });
+    rx
+}
+type Pending<T> = Option<Receiver<std::result::Result<T, String>>>;
+#[derive(Default)]
+struct Tab {
+    history: Vec<String>,
+    pos: usize,
+    bar: String,
+    query: String,
+    page: Page,
+    view: Option<view::View>,
+    reader: bool,
+    busy: Pending<(String, Page)>,
+    error: String,
+}
+impl Tab {
+    fn url(&self) -> &str {
+        self.history.get(self.pos).map(String::as_str).unwrap_or("")
+    }
+    fn load(&mut self, c: &Context) {
+        self.bar = self.url().into();
+        self.view = None;
+        self.page = Page::default();
+        self.error.clear();
+        let url = self.bar.clone();
+        self.busy = Some(task(c, move || fetch(&url)));
+    }
+    fn visit(&mut self, c: &Context, url: String) {
+        self.history.truncate(self.pos + 1);
+        self.pos = self.history.len();
+        self.history.push(url);
+        self.load(c);
+    }
+}
+#[derive(Default)]
+struct Flight {
+    tabs: Vec<Tab>,
+    i: usize,
+    closed: Vec<Tab>,
+    ai: bool,
+    model: String,
+    prompt: String,
+    answer: String,
+    waiting: Pending<String>,
+    marks: Vec<String>,
+    focus: bool,
+}
+impl eframe::App for Flight {
+    fn update(&mut self, c: &Context, _: &mut eframe::Frame) {
+        let key = |k| c.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
+
+        let mut close = None;
+        if c.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::T))
+            && let Some(t) = self.closed.pop()
+        {
+            self.tabs.push(t);
+            self.i = self.tabs.len() - 1;
+        }
+        let mut new = key(Key::T);
+        if key(Key::W) {
+            close = Some(self.i)
+        }
+        if c.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
+            self.i = (self.i + 1) % self.tabs.len()
+        }
+        self.focus |= key(Key::L);
+        for t in &mut self.tabs {
+            if let Some(res) = t.busy.as_ref().and_then(|r| r.try_recv().ok()) {
+                t.busy = None;
+                match res {
+                    Ok((url, page)) => {
+                        t.history[t.pos] = url.clone();
+                        t.bar = url;
+                        t.page = page
+                    }
+                    Err(e) => t.error = e,
+                }
+            }
+        }
+        self.strip(c, &mut new, &mut close);
+        if let Some(j) = close {
+            self.tabs[j].view = None;
+            self.closed.push(self.tabs.remove(j));
+            if self.closed.len() > 10 {
+                self.closed.remove(0);
+            }
+            if self.tabs.is_empty() {
+                c.send_viewport_cmd(ViewportCommand::Close);
+                return;
+            }
+            self.i = (self.i - usize::from(j < self.i)).min(self.tabs.len() - 1);
+        }
+        if new {
+            self.i = self.tabs.len();
+            self.tabs.push(Tab::default());
+            self.focus = true;
+        }
+        let t = &mut self.tabs[self.i];
+        let mut dest = None;
+        TopBottomPanel::top("nav")
+            .exact_height(52.)
+            .frame(Frame::new().fill(BAR).inner_margin(9))
+            .show(c, |u| {
+                u.horizontal(|u| {
+                    u.spacing_mut().interact_size.y = 33.;
+                    u.spacing_mut().button_padding = vec2(7., 5.);
+                    if arrow(u, t.pos > 0, -1.).clicked() {
+                        t.pos -= 1;
+                        t.load(c)
+                    }
+                    if arrow(u, t.pos + 1 < t.history.len(), 1.).clicked() {
+                        t.pos += 1;
+                        t.load(c)
+                    }
+                    if u.button("⟳").on_hover_text("Reload").clicked() || key(Key::R) {
+                        if !t.url().is_empty() {
+                            t.load(c)
+                        }
+                    }
+                    u.visuals_mut().widgets.inactive.corner_radius = CornerRadius::same(16);
+                    u.visuals_mut().extreme_bg_color = BG;
+                    let mut b = TextEdit::singleline(&mut t.bar)
+                        .margin(Margin::symmetric(14, 8))
+                        .hint_text(
+                            RichText::new("Search Google or enter an address")
+                                .color(Color32::from_gray(169)),
+                        )
+                        .desired_width((u.available_width() - 205.).max(120.))
+                        .show(u);
+                    if self.focus {
+                        b.response.request_focus();
+                        self.focus = false;
+                        b.state.cursor.set_char_range(Some(text::CCursorRange::two(
+                            text::CCursor::new(0),
+                            text::CCursor::new(t.bar.chars().count()),
+                        )));
+                        b.state.store(c, b.response.id);
+                    }
+                    if b.response.lost_focus() && c.input(|i| i.key_pressed(Key::Enter)) {
+                        dest = address(&t.bar);
+                        if dest.is_none() {
+                            t.bar = t.url().into()
+                        }
+                    }
+                    let saved = self.marks.iter().position(|s| s == t.url());
+                    if (u
+                        .button(if saved.is_some() { "Saved" } else { "Save" })
+                        .on_hover_text("Session bookmark")
+                        .clicked()
+                        || key(Key::D))
+                        && !t.url().is_empty()
+                    {
+                        if let Some(j) = saved {
+                            self.marks.remove(j);
+                        } else {
+                            self.marks.push(t.url().into())
+                        }
+                    }
+                    if u.selectable_label(t.reader, "Reader").clicked() {
+                        t.reader = !t.reader
+                    }
+                    if u.selectable_label(self.ai, "Local AI").clicked() {
+                        self.ai = !self.ai
+                    }
+                });
+            });
+        if self.ai {
+            SidePanel::right("ai").default_width(310.).show(c, |u| {
+                u.heading("Local AI");
+                u.label("Ollama on 127.0.0.1:11434");
+                u.label("Use an installed local model.");
+                u.text_edit_singleline(&mut self.model);
+                if u.button("Copy page text into draft").clicked() {
+                    self.prompt = t
+                        .page
+                        .rows
+                        .iter()
+                        .map(|r| r.0.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        .chars()
+                        .take(6000)
+                        .collect();
+                }
+                u.add(
+                    TextEdit::multiline(&mut self.prompt)
+                        .desired_rows(9)
+                        .hint_text("Review the draft before sending"),
+                );
+                if u.add_enabled(
+                    self.waiting.is_none() && !self.prompt.trim().is_empty(),
+                    Button::new("Send draft"),
+                )
+                .clicked()
+                {
+                    let (m, p) = (self.model.clone(), self.prompt.clone());
+                    self.waiting = Some(task(c, move || ask(&m, &p)));
+                    self.answer.clear();
+                }
+                if let Some(r) = self.waiting.as_ref().and_then(|r| r.try_recv().ok()) {
+                    self.answer = r.unwrap_or_else(|e| format!("Model unavailable • {e}"));
+                    self.waiting = None;
+                }
+                if self.waiting.is_some() {
+                    u.spinner();
+                }
+                ScrollArea::vertical().show(u, |u| {
+                    u.label(&self.answer);
+                });
+            });
+        }
+        if !t.reader && !t.page.html.is_empty() {
+            if t.view.is_none() {
+                t.view = Some(view::View::new(c, t.url(), &t.page.html));
+            }
+            CentralPanel::default().frame(Frame::NONE).show(c, |u| {
+                if let Some(link) = t.view.as_mut().unwrap().show(u) {
+                    dest = Some(link)
+                }
+            });
+        } else {
+            CentralPanel::default()
+                .frame(Frame::new().fill(BG).inner_margin(24))
+                .show(c, |u| {
+                    ScrollArea::vertical()
+                        .id_salt((self.i, t.pos, t.url()))
+                        .show(u, |u| {
+                            if t.busy.is_some() {
+                                u.spinner();
+                                u.label("Reading document...");
+                            } else if !t.error.is_empty() {
+                                u.heading("Could not load this page");
+                                u.label(&t.error);
+                            } else if t.url().is_empty() {
+                                u.vertical_centered(|u| {
+                                    home(u, t, &mut dest);
+                                    if !self.marks.is_empty() {
+                                        u.heading("Saved this session");
+                                        for s in &self.marks {
+                                            if u.link(s).clicked() {
+                                                dest = Some(s.clone())
+                                            }
+                                        }
+                                    }
+                                });
+                            } else {
+                                u.set_max_width(900.);
+                                u.small(t.url());
+                                u.separator();
+                                if t.page.rows.is_empty() {
+                                    u.label("No readable text. This page may require JavaScript.");
+                                }
+                                for (s, link, h) in &t.page.rows {
+                                    if let Some(url) = link {
+                                        if u.link(s).on_hover_text(url).clicked() {
+                                            dest = Some(url.clone())
+                                        }
+                                    } else if *h {
+                                        u.add_space(10.);
+                                        u.heading(s);
+                                    } else {
+                                        u.label(RichText::new(s).size(16.));
+                                    }
+                                }
+                            }
+                        });
+                });
+        }
+        if let Some(url) = dest {
+            t.visit(c, url)
+        }
+    }
+}
+fn main() -> eframe::Result {
+    eframe::run_native(
+        "Flight",
+        eframe::NativeOptions {
+            viewport: ViewportBuilder::default()
+                .with_decorations(cfg!(target_os = "macos"))
+                .with_title_shown(false)
+                .with_titlebar_shown(false)
+                .with_fullsize_content_view(cfg!(target_os = "macos"))
+                .with_inner_size([1160., 780.])
+                .with_min_inner_size([640., 400.]),
+            ..Default::default()
+        },
+        Box::new(|cc| {
+            cc.egui_ctx.set_theme(Theme::Dark);
+            let mut v = Visuals::dark();
+            v.panel_fill = BAR;
+            v.extreme_bg_color = Color32::from_rgb(37, 40, 49);
+            v.hyperlink_color = BLUE;
+            v.widgets.inactive.bg_fill = Color32::from_rgb(53, 57, 68);
+            v.widgets.inactive.weak_bg_fill = v.widgets.inactive.bg_fill;
+            v.widgets.inactive.fg_stroke.color = FG;
+            v.widgets.inactive.bg_stroke = Stroke::NONE;
+            v.widgets.inactive.corner_radius = CornerRadius::same(10);
+            cc.egui_ctx.set_visuals(v);
+            Ok(Box::new(Flight {
+                tabs: vec![Tab::default()],
+                focus: true,
+                model: "llama3.2".into(),
+                ..Default::default()
+            }))
+        }),
+    )
+}
+
+fn home(u: &mut Ui, t: &mut Tab, dest: &mut Option<String>) {
+    u.add_space((u.ctx().screen_rect().height() * 0.19).max(22.));
+    let (logo_rect, _) = u.allocate_exact_size(vec2(88., 73.), Sense::hover());
+    logo(u.painter(), logo_rect.center(), 40.);
+    u.label(RichText::new("Flight").size(54.).strong().color(FG));
+    u.add_space(22.);
+    let q = u.add(
+        TextEdit::singleline(&mut t.query)
+            .id_salt("home")
+            .desired_width(480.)
+            .margin(Margin::symmetric(20, 15))
+            .font(FontId::proportional(16.))
+            .hint_text(
+                RichText::new("Search Google or enter an address").color(Color32::from_gray(169)),
+            ),
+    );
+    if q.lost_focus() && u.input(|i| i.key_pressed(Key::Enter)) {
+        *dest = address(&t.query)
+    }
+    u.add_space(20.);
+    let width = u.available_width().min(392.);
+    u.allocate_ui_with_layout(
+        vec2(width, 42.),
+        Layout::left_to_right(Align::Center),
+        |u| {
+            for (name, url) in [
+                ("Google", "https://www.google.com/"),
+                ("Wikipedia", "https://en.wikipedia.org/wiki/Main_Page"),
+                ("Rust", "https://www.rust-lang.org/"),
+                ("MDN", "https://developer.mozilla.org/"),
+            ] {
+                if u.add_sized([width / 4. - 7., 36.], Button::new(name).corner_radius(18))
+                    .clicked()
+                {
+                    *dest = Some(url.into())
+                }
+            }
+        },
+    );
+    u.add_space(22.);
+    u.small("Preview   /   HTML, CSS and images   /   JavaScript unavailable");
+}
