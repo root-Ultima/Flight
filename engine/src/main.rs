@@ -186,6 +186,10 @@ impl ApplicationHandler<Msg> for App {
             include_str!("cache.js").into(),
             None,
         )));
+        manager.add_script(Rc::new(web::UserScript::new(
+            include_str!("svg.js").into(),
+            None,
+        )));
         if cfg!(feature = "media") {
             manager.add_script(Rc::new(web::UserScript::new(
                 include_str!("media.js").into(),
@@ -402,10 +406,10 @@ impl Page {
                         web::KeyState::Up
                     },
                     key,
-                    web::Code::Unidentified,
+                    physical_code(s, v["code"].as_str()),
                     web::Location::Standard,
                     mods,
-                    false,
+                    v["repeat"] == true,
                     false,
                 ))
             }
@@ -444,4 +448,17 @@ fn changed_rows(old: &[u8], new: &[u8], stride: usize) -> std::ops::Range<usize>
     };
     let tail = pairs.rev().take_while(|(a, b)| a == b).count();
     first..rows - tail
+}
+
+fn physical_code(key: &str, supplied: Option<&str>) -> web::Code {
+    if let Some(code) = supplied.and_then(|s| s.parse().ok()) {
+        return code;
+    }
+    let name = match key.as_bytes() {
+        [b'a'..=b'z' | b'A'..=b'Z'] => format!("Key{}", key.to_ascii_uppercase()),
+        [b'0'..=b'9'] => format!("Digit{key}"),
+        [b' '] => "Space".into(),
+        _ => key.to_owned(),
+    };
+    name.parse().unwrap_or(web::Code::Unidentified)
 }

@@ -23,3 +23,17 @@ The experimental MediaSource adapter allows two buffers of up to 24 MiB each. Lo
 ## Regression procedure
 
 Record the commit, OS, GPU and failing case. Inspect the status, sample and console in the report. Reduce failures to a local fixture where possible, rerun the failing case after a fix, then run the default three. Keep private data out of reports.
+
+## Optional Chrome reference comparison
+
+With Node.js, installed Google Chrome and the staged Flight renderer, run from the repository root.
+
+~~~sh
+npm install --prefix target/parity-deps --ignore-scripts playwright-core@1.66.0 pngjs@7.0.0
+~~~
+
+Set NODE_PATH to the absolute path of target/parity-deps/node_modules and run `node tools/parity.cjs`. These dependencies are for development only. The comparison starts Chrome with a temporary profile and a separate Flight web process. It does not use personal account data.
+
+The runner captures a 1080 × 680 viewport at 1× scale. A local page exercises SVG, pointer input, keyboard codes and scrolling. Example Domain and the public Discord login page provide live comparisons. The controls are sent to the rendering process, so this test excludes the desktop toolbar and OS input translation.
+
+Review `outputs/parity/metrics.json` and the paired images locally. The report counts RGB differences and pixels with an absolute channel difference above 12. The session-specific Discord QR area is masked at fixed coordinates and assessed separately for contrast. Inspect screenshots before sharing because page layouts can change. Fonts, antialiasing, focus and live content can affect the totals. The exit code covers specific regressions, not complete visual equivalence.
